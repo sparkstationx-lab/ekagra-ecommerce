@@ -1,0 +1,8 @@
+{
+  "name": "Remix  Kalendaria — Fine Calendar Publishing \u0026 Store|| test",
+  "description": "Explore fine-art wall, desk, personalized photo, festival, and corporate calendars. Customize dates, photos, and layouts live with pan-India delivery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,495 @@
+{
+  "categories": [
+    {
+      "id": "cat-devotional-2027",
+      "slug": "devotional-2027",
+      "name": "2027 Devotional Calendars",
+      "tagline": "14-page front & back heavy glossy devotional editions from Gwalior.",
+      "description": "Sacred 2027 calendar editions featuring Shri Radha Krishna, Vrindavan Dham, Barsana, and Vikram Samvat 2083–84 Panchang highlights.",
+      "imageUrl": "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.30_2a33055b.jpeg",
+      "displayOrder": 1
+    },
+    {
+      "id": "cat-wall-editions",
+      "slug": "wall-editions",
+      "name": "Archival Wall Calendars",
+      "tagline": "Large-format 48 × 73 cm wall plates for homes and mandirs.",
+      "description": "High-definition color-calibrated wall calendars printed on heavy glossy paper stock with crisp Devanagari & English dates.",
+      "imageUrl": "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__1__045c76a7.jpeg",
+      "displayOrder": 2
+    }
+  ],
+  "products": [
+    {
+      "id": "cover-2027",
+      "slug": "shri-radha-krishna-2027-cover-edition",
+      "sku": "EKG-2027-001",
+      "name": "Shri Radha Krishna & Sant Shri Hit Premanand Ji · 2027 Calendar",
+      "categorySlug": "devotional-2027",
+      "categoryName": "2027 Devotional Calendars",
+      "shortDescription": "Ornamental Floral Gold Frame 2027 Edition · 14 pages (front & back).",
+      "description": "Complete 14-page (front & back) 2027 Devotional Wall Calendar printed at Ekagra Gwalior on heavy glossy paper. Measures Width 48 cm × Length 73 cm with clear Vikram Samvat 2083–84 Panchang dates and festivals.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Floral Gold Frame",
+          "hex": "#C69214"
+        },
+        {
+          "name": "Saffron Heritage",
+          "hex": "#D97706"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.30_2a33055b.jpeg",
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.9,
+      "reviewCount": 0,
+      "stock": 250,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": true,
+      "isBestSeller": true,
+      "isNewArrival": true,
+      "isSeasonalOffer": false,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-01T10:00:00Z"
+    },
+    {
+      "id": "jan-2027",
+      "slug": "january-2027-radha-naam-edition",
+      "sku": "EKG-2027-002",
+      "name": "जनवरी 2027 · Radha Naam Edition Calendar",
+      "categorySlug": "devotional-2027",
+      "categoryName": "2027 Devotional Calendars",
+      "shortDescription": "नाम ही जीवन है, नाम ही आधार है · Vikram Samvat 2083 devotional plate.",
+      "description": "Full 14-page 2027 Calendar edition highlighting the January 2027 Radha Naam plate on heavy glossy paper stock (48 × 73 cm) packed flat in protective rigid mailers.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Radha Naam Classic",
+          "hex": "#9A3412"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.9,
+      "reviewCount": 0,
+      "stock": 180,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": true,
+      "isBestSeller": true,
+      "isNewArrival": true,
+      "isSeasonalOffer": false,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-02T10:00:00Z"
+    },
+    {
+      "id": "feb-2027",
+      "slug": "february-2027-shri-vrindavan-dham",
+      "sku": "EKG-2027-003",
+      "name": "फरवरी 2027 · Shri Vrindavan Dham Calendar",
+      "categorySlug": "devotional-2027",
+      "categoryName": "2027 Devotional Calendars",
+      "shortDescription": "श्री वृन्दावन धाम प्रवेश द्वार · बाँके बिहारी जी · 14 pages.",
+      "description": "Full 14-page 2027 Calendar edition featuring the sacred Vrindavan Dham gateway artwork with crisp Panchang dates and Ekadashi markings.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Vrindavan Marigold",
+          "hex": "#B45309"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__1__045c76a7.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.8,
+      "reviewCount": 0,
+      "stock": 160,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": true,
+      "isBestSeller": false,
+      "isNewArrival": true,
+      "isSeasonalOffer": true,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "mar-2027",
+      "slug": "march-2027-shri-radha-rani-barsana",
+      "sku": "EKG-2027-004",
+      "name": "मार्च 2027 · Shri Radha Rani, Barsana Calendar",
+      "categorySlug": "wall-editions",
+      "categoryName": "Archival Wall Calendars",
+      "shortDescription": "बरसाना धाम · होली एवं प्रमुख व्रत-त्यौहार · 14 pages front & back.",
+      "description": "Full 14-page 2027 Devotional Wall Calendar highlighting Barsana Dham and Holi festival Panchang details on heavy glossy paper.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Barsana Crimson Gold",
+          "hex": "#991B1B"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31_d549da08.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.9,
+      "reviewCount": 0,
+      "stock": 140,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": false,
+      "isBestSeller": true,
+      "isNewArrival": true,
+      "isSeasonalOffer": true,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-04T10:00:00Z"
+    },
+    {
+      "id": "apr-2027",
+      "slug": "april-2027-shri-radha-vallabh-mandir",
+      "sku": "EKG-2027-005",
+      "name": "अप्रैल 2027 · Shri Radha Vallabh Mandir Calendar",
+      "categorySlug": "wall-editions",
+      "categoryName": "Archival Wall Calendars",
+      "shortDescription": "श्री राधा वल्लभ मंदिर · पंचांग व राशिफल · 48 × 73 cm.",
+      "description": "Complete 14-page 2027 Wall Calendar showcasing Shri Radha Vallabh Mandir artwork with Vikram Samvat 2083–84 Panchang & Rashifal.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Mandir Saffron",
+          "hex": "#1E3A8A"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32_beea687a.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.9,
+      "reviewCount": 0,
+      "stock": 120,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": false,
+      "isBestSeller": false,
+      "isNewArrival": true,
+      "isSeasonalOffer": false,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-05T10:00:00Z"
+    },
+    {
+      "id": "aug-2027",
+      "slug": "august-2027-shri-banke-bihari-mandir",
+      "sku": "EKG-2027-006",
+      "name": "अगस्त 2027 · Shri Banke Bihari Ji Mandir Calendar",
+      "categorySlug": "devotional-2027",
+      "categoryName": "2027 Devotional Calendars",
+      "shortDescription": "श्री बाँके बिहारी जी मंदिर, वृन्दावन · Heavy glossy 14-page edition.",
+      "description": "Complete 14-page 2027 Devotional Calendar featuring Shri Banke Bihari Ji Mandir, Vrindavan on 48 × 73 cm heavy glossy sheets.",
+      "price": 199,
+      "compareAtPrice": 299,
+      "dimensions": "Width 48 cm · Length 73 cm",
+      "sizes": [
+        "48 × 73 cm Wall Edition"
+      ],
+      "paperQualities": [
+        "Heavy Glossy Paper (14 Pages Front & Back)"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Vrindavan Royal Blue",
+          "hex": "#1E3A8A"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__2__d389405a.jpeg"
+      ],
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 5,
+      "reviewCount": 0,
+      "stock": 200,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": true,
+      "isBestSeller": true,
+      "isNewArrival": true,
+      "isSeasonalOffer": true,
+      "deliveryDaysMin": 4,
+      "deliveryDaysMax": 7,
+      "createdAt": "2026-12-06T10:00:00Z"
+    }
+  ],
+  "reviews": [],
+  "coupons": [
+    {
+      "id": "cpn-1",
+      "code": "WELCOME15",
+      "description": "15% off on orders above ₹799 (up to ₹400 off)",
+      "type": "percent",
+      "value": 15,
+      "minOrderAmount": 799,
+      "maxDiscount": 400,
+      "active": true,
+      "usageCount": 0,
+      "expiresAt": "2027-03-31"
+    },
+    {
+      "id": "cpn-2",
+      "code": "FESTIVE20",
+      "description": "20% off on seasonal & festival orders above ₹1,499 (up to ₹600 off)",
+      "type": "percent",
+      "value": 20,
+      "minOrderAmount": 1499,
+      "maxDiscount": 600,
+      "active": true,
+      "usageCount": 0,
+      "expiresAt": "2027-02-28"
+    },
+    {
+      "id": "cpn-3",
+      "code": "CORP25",
+      "description": "Flat ₹500 off on corporate & bulk orders above ₹2,500",
+      "type": "flat",
+      "value": 500,
+      "minOrderAmount": 2500,
+      "maxDiscount": 500,
+      "active": true,
+      "usageCount": 0,
+      "expiresAt": "2027-06-30"
+    }
+  ],
+  "shippingZones": [
+    {
+      "id": "zone-mp-local",
+      "name": "Madhya Pradesh (Gwalior Hub)",
+      "states": [
+        "Madhya Pradesh"
+      ],
+      "pinPrefixes": [
+        "474",
+        "462",
+        "452",
+        "482"
+      ],
+      "isDefault": false,
+      "priority": 1,
+      "active": true,
+      "methods": [
+        {
+          "id": "meth-mp-std",
+          "zoneId": "zone-mp-local",
+          "name": "MP Priority Courier",
+          "description": "Direct dispatch from Gwalior press (Free above ₹499)",
+          "methodType": "flat_rate",
+          "rate": 49,
+          "freeShippingMinOrder": 499,
+          "codEnabled": true,
+          "codFee": 39,
+          "estimatedDaysMin": 2,
+          "estimatedDaysMax": 4,
+          "active": true
+        },
+        {
+          "id": "meth-mp-exp",
+          "zoneId": "zone-mp-local",
+          "name": "Express Next-Day Dispatch",
+          "description": "Fast air/surface express across Madhya Pradesh",
+          "methodType": "express",
+          "rate": 99,
+          "freeShippingMinOrder": null,
+          "codEnabled": true,
+          "codFee": 39,
+          "estimatedDaysMin": 1,
+          "estimatedDaysMax": 2,
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": "zone-metro",
+      "name": "Metro Express Corridors",
+      "states": [
+        "Delhi",
+        "Maharashtra",
+        "Karnataka",
+        "Tamil Nadu",
+        "Telangana",
+        "Gujarat",
+        "West Bengal"
+      ],
+      "pinPrefixes": [
+        "110",
+        "400",
+        "560",
+        "600",
+        "500",
+        "700",
+        "411",
+        "380"
+      ],
+      "isDefault": false,
+      "priority": 2,
+      "active": true,
+      "methods": [
+        {
+          "id": "meth-metro-std",
+          "zoneId": "zone-metro",
+          "name": "Standard Tracked Air",
+          "description": "Free shipping on orders ₹999 and above",
+          "methodType": "flat_rate",
+          "rate": 79,
+          "freeShippingMinOrder": 999,
+          "codEnabled": true,
+          "codFee": 49,
+          "estimatedDaysMin": 3,
+          "estimatedDaysMax": 5,
+          "active": true
+        },
+        {
+          "id": "meth-metro-exp",
+          "zoneId": "zone-metro",
+          "name": "BlueDart Air Express",
+          "description": "Priority rigid-mailer air delivery to major metros",
+          "methodType": "express",
+          "rate": 149,
+          "freeShippingMinOrder": 1999,
+          "codEnabled": true,
+          "codFee": 49,
+          "estimatedDaysMin": 2,
+          "estimatedDaysMax": 3,
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": "zone-pan-india",
+      "name": "Rest of India (Pan-India)",
+      "states": [],
+      "pinPrefixes": [],
+      "isDefault": true,
+      "priority": 100,
+      "active": true,
+      "methods": [
+        {
+          "id": "meth-roi-std",
+          "zoneId": "zone-pan-india",
+          "name": "Pan-India Tracked Delivery",
+          "description": "Free delivery on orders ₹999 and above",
+          "methodType": "flat_rate",
+          "rate": 79,
+          "freeShippingMinOrder": 999,
+          "codEnabled": true,
+          "codFee": 49,
+          "estimatedDaysMin": 5,
+          "estimatedDaysMax": 7,
+          "active": true
+        },
+        {
+          "id": "meth-roi-exp",
+          "zoneId": "zone-pan-india",
+          "name": "Priority Air Mailer",
+          "description": "Expedited courier service across India",
+          "methodType": "express",
+          "rate": 169,
+          "freeShippingMinOrder": 2499,
+          "codEnabled": true,
+          "codFee": 49,
+          "estimatedDaysMin": 3,
+          "estimatedDaysMax": 5,
+          "active": true
+        }
+      ]
+    }
+  ],
+  "gstSettings": {
+    "storeState": "Madhya Pradesh",
+    "storeGstin": "",
+    "legalName": "Ekagra Print & Publishing",
+    "defaultGstRate": 12,
+    "defaultHsnCode": "4910",
+    "pricesIncludeGst": true,
+    "gstEnabled": true,
+    "updatedAt": "2026-12-12T16:35:55.604Z"
+  },
+  "orders": [],
+  "users": [],
+  "inventoryLogs": [],
+  "paymentTransactions": [],
+  "webhookEvents": [],
+  "passwordResetTokens": [],
+  "contactMessages": [],
+  "newsletterSubscribers": [
+    {
+      "id": "nl-1",
+      "email": "editorial.reader@example.in",
+      "createdAt": "2026-11-10T09:00:00Z"
+    }
+  ],
+  "adminCredentialHash": null,
+  "orderSequence": 1044
+}
