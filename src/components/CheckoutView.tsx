@@ -43,7 +43,8 @@ import {
   validateFrontendCoupon,
 } from '../lib/frontendStore';
 import { CalendarVisual } from './CalendarVisual';
-import { PaymentGatewayModal } from './PaymentGatewayModal';
+import { apiRequest } from '../lib/api';
+import { loadRazorpayCheckoutScript } from '../lib/razorpayClient';
 
 interface CheckoutViewProps {
   items: CartItem[];
@@ -158,7 +159,7 @@ export function CheckoutView({
   const [upiId, setUpiId] = useState('');
   const [selectedBank, setSelectedBank] = useState(BANKS[0]);
 
-  const [gatewayOpen, setGatewayOpen] = useState(false);
+  const [processingPayment, setProcessingPayment] = useState(false);
   const [error, setError] = useState('');
   const [paymentFailedNotice, setPaymentFailedNotice] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
@@ -280,6 +281,7 @@ export function CheckoutView({
 
   const finalizeFrontendOrder = (paymentInfo: {
     paymentId: string;
+    razorpayOrderId?: string | null;
     method: PaymentMethod;
     channelLabel: string;
   }) => {
@@ -315,18 +317,19 @@ export function CheckoutView({
       couponCode: appliedCoupon?.code || null,
       paymentMethod: paymentInfo.method,
       paymentReference: paymentInfo.paymentId,
+      razorpayOrderId: paymentInfo.razorpayOrderId || null,
       paymentChannelLabel: paymentInfo.channelLabel,
       summary,
     });
 
     saveFrontendOrder(order);
-    setGatewayOpen(false);
+    setProcessingPayment(false);
     setCompletedOrder(order);
     onOrderSuccess(order);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handlePaymentAction = (e: React.FormEvent) => {
+  const handlePaymentAction = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setPaymentFailedNotice(null);
@@ -354,7 +357,132 @@ export function CheckoutView({
       return;
     }
 
-    setGatewayOpen(true);
+    const amountPaise = Math.round(summary.totalAmount * 100);
+    if (amountPaise < 100) {
+      setError('Minimum online payment amount is ₹1.00 (100 paise).');
+      return;
+    }
+
+    setProcessingPayment(true);
+    try {
+      const scriptReady = await loadRazorpayCheckoutScript();
+      if (!scriptReady || !window.Razorpay) {
+        throw new Error('Unable to load Razorpay Checkout. Check your internet connection and retry.');
+      }
+
+      const orderRes = await apiRequest<{
+        order_id: string;
+        amount: number;
+        currency: string;
+      }>('/api/create-order', {
+        method: 'POST',
+        body: {
+          amount: amountPaise,
+          currency: 'INR',
+          receipt: `ekg_${Date.now()}`,
+          notes: {
+            customer_name: customerName.trim(),
+            pin_code: pinCode.trim(),
+            payment_preference: paymentMethod,
+          },
+        },
+      });
+
+      let keyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      if (!keyId) {
+        const cfg = await apiRequest<{ razorpayKeyId?: string | null }>('/api/payments/config');
+        keyId = (cfg.razorpayKeyId || '').trim();
+      }
+      if (!keyId) {
+        throw new Error('Razorpay public key is missing. Configure VITE_RAZORPAY_KEY_ID.');
+      }
+
+      const rzp = new window.Razorpay({
+        key: keyId,
+        amount: orderRes.amount,
+        currency: orderRes.currency,
+        name: 'Ekagra',
+        description: 'जनवरी 2027 · Radha Naam Wall Calendar',
+        order_id: orderRes.order_id,
+        prefill: {
+          name: customerName.trim(),
+          email: customerEmail.trim(),
+          contact: customerPhone.trim(),
+        },
+        notes: {
+          customer_name: customerName.trim(),
+          shipping_city: city.trim(),
+          pin_code: pinCode.trim(),
+        },
+        theme: {
+          color: '#1E3A8A',
+        },
+        handler: async (response) => {
+          try {
+            const verifyRes = await apiRequest<{
+              verified: boolean;
+              razorpay_order_id: string;
+              razorpay_payment_id: string;
+            }>('/api/verify-payment', {
+              method: 'POST',
+              body: {
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_signature: response.razorpay_signature,
+              },
+            });
+
+            if (!verifyRes.verified) {
+              throw new Error('Payment signature verification failed. Order was not marked as paid.');
+            }
+
+            finalizeFrontendOrder({
+              paymentId: response.razorpay_payment_id,
+              razorpayOrderId: response.razorpay_order_id,
+              method: paymentMethod,
+              channelLabel: `Razorpay (${paymentMethod})`,
+            });
+          } catch (verifyErr) {
+            setProcessingPayment(false);
+            setPaymentFailedNotice(
+              verifyErr instanceof Error
+                ? verifyErr.message
+                : 'Payment signature verification failed. Please contact support.',
+            );
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setProcessingPayment(false);
+            setPaymentFailedNotice(
+              'Payment window closed before completion. Your cart and delivery details are still saved.',
+            );
+          },
+        },
+      });
+
+      rzp.on('payment.failed', (failureResp) => {
+        const reason =
+          failureResp?.error?.description ||
+          failureResp?.error?.reason ||
+          'Payment failed at Razorpay gateway. Please retry.';
+        setProcessingPayment(false);
+        setPaymentFailedNotice(reason);
+        void apiRequest('/api/payments/razorpay/failed', {
+          method: 'POST',
+          body: {
+            razorpayOrderId: failureResp?.error?.metadata?.order_id || orderRes.order_id,
+            razorpayPaymentId: failureResp?.error?.metadata?.payment_id || null,
+            reason,
+          },
+        }).catch(() => undefined);
+      });
+
+      rzp.open();
+    } catch (err) {
+      setProcessingPayment(false);
+      setError(err instanceof Error ? err.message : 'Unable to start Razorpay Checkout.');
+    }
   };
 
   const handleAdvanceDeliveryDemo = () => {
@@ -1235,7 +1363,7 @@ export function CheckoutView({
                       className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
                     />
                     <p className="text-[11px] text-[#71717A]">
-                      Clicking Pay opens the interactive UPI QR &amp; app approval gateway window.
+                      Clicking Pay opens Razorpay Standard Checkout to complete your UPI QR or app approval.
                     </p>
                   </div>
                 )}
@@ -1243,11 +1371,10 @@ export function CheckoutView({
                 {paymentMethod === 'Card' && (
                   <div className="p-4 bg-[#FAFAF9] border border-[#E4E4E7] rounded-md text-xs text-[#52525B] space-y-1">
                     <p className="font-semibold text-[#18181B]">
-                      RuPay · Visa · Mastercard Checkout Gateway
+                      RuPay · Visa · Mastercard via Razorpay Checkout
                     </p>
                     <p>
-                      Click below to enter card details and complete 3D-Secure Bank OTP
-                      authorization inside the checkout gateway window.
+                      Click below to open Razorpay Checkout and authorize your card securely.
                     </p>
                   </div>
                 )}
@@ -1300,21 +1427,25 @@ export function CheckoutView({
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
+                    disabled={processingPayment}
                     onClick={() => setStep('delivery')}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#52525B] hover:text-[#18181B]"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#52525B] hover:text-[#18181B] disabled:opacity-50"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Back to Delivery</span>
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex items-center justify-center gap-2 px-7 py-3.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap"
+                    disabled={processingPayment}
+                    className="inline-flex items-center justify-center gap-2 px-7 py-3.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                   >
                     <Lock className="w-4 h-4" />
                     <span>
-                      {paymentMethod === 'Cash on Delivery'
-                        ? `Confirm COD Order · ${formatINR(summary.totalAmount)}`
-                        : `Open Payment Gateway · ${formatINR(summary.totalAmount)}`}
+                      {processingPayment
+                        ? 'Opening Razorpay Checkout...'
+                        : paymentMethod === 'Cash on Delivery'
+                          ? `Confirm COD Order · ${formatINR(summary.totalAmount)}`
+                          : `Pay with Razorpay · ${formatINR(summary.totalAmount)}`}
                     </span>
                   </button>
                 </div>
@@ -1525,29 +1656,6 @@ export function CheckoutView({
           </div>
         </aside>
       </div>
-
-      {/* Interactive Frontend Payment Gateway Modal */}
-      <PaymentGatewayModal
-        open={gatewayOpen}
-        amount={summary.totalAmount}
-        customerName={customerName}
-        customerEmail={customerEmail}
-        customerPhone={customerPhone}
-        initialMethod={paymentMethod}
-        initialUpiId={upiId}
-        initialBank={selectedBank}
-        onSuccess={(res) => finalizeFrontendOrder(res)}
-        onFailed={(reason) => {
-          setGatewayOpen(false);
-          setPaymentFailedNotice(reason);
-        }}
-        onClose={() => {
-          setGatewayOpen(false);
-          setPaymentFailedNotice(
-            'Payment window closed before completion. Your cart and delivery details are still saved.',
-          );
-        }}
-      />
     </div>
   );
 }

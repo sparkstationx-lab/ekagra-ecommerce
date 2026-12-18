@@ -479,7 +479,24 @@
   "orders": [],
   "users": [],
   "inventoryLogs": [],
-  "paymentTransactions": [],
+  "paymentTransactions": [
+    {
+      "id": "tx-3ba86a40",
+      "orderId": null,
+      "orderNumber": null,
+      "razorpayOrderId": "order_UDRtKLfPwiLS6Y",
+      "razorpayPaymentId": "pay_test_1797583644152",
+      "amount": 199,
+      "currency": "INR",
+      "status": "captured",
+      "method": "Razorpay",
+      "refundAmount": 0,
+      "createdAt": "2026-12-18T08:47:24.138Z",
+      "updatedAt": "2026-12-18T08:47:24.155Z",
+      "errorReason": "Signature verification failed",
+      "razorpaySignature": "4aa3eff2b68848e206caab7cfa2786a624ebe54819c4435ebda94a2e0e954c40"
+    }
+  ],
   "webhookEvents": [],
   "passwordResetTokens": [],
   "contactMessages": [],

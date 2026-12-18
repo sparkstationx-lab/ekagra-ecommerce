@@ -1,5 +1,16 @@
 import crypto from 'node:crypto';
+import Razorpay from 'razorpay';
 import { safeEqualStrings } from './auth.ts';
+
+export class RazorpayGatewayError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 500) {
+    super(message);
+    this.name = 'RazorpayGatewayError';
+    this.statusCode = statusCode;
+  }
+}
 
 export function getRazorpayCredentials() {
   const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
@@ -13,6 +24,80 @@ export function getRazorpayCredentials() {
   };
 }
 
+function getRazorpayClient(): Razorpay {
+  const { keyId, keySecret, configured } = getRazorpayCredentials();
+  if (!configured) {
+    throw new RazorpayGatewayError(
+      'Razorpay credentials are not configured on the server.',
+      401,
+    );
+  }
+  return new Razorpay({
+    key_id: keyId,
+    key_secret: keySecret,
+  });
+}
+
+function extractRazorpayStatusCode(err: unknown): number {
+  if (err && typeof err === 'object') {
+    const rec = err as { statusCode?: unknown; error?: { code?: unknown; description?: unknown } };
+    if (typeof rec.statusCode === 'number') {
+      if (rec.statusCode === 401 || rec.statusCode === 403) return 401;
+    }
+    const desc = String(rec.error?.description || '').toLowerCase();
+    if (desc.includes('authentication failed') || desc.includes('invalid api key')) {
+      return 401;
+    }
+  }
+  return 500;
+}
+
+export async function createRazorpayOrderDirect(params: {
+  amountPaise: number;
+  currency?: string;
+  receipt?: string;
+  notes?: Record<string, string>;
+}): Promise<{
+  order_id: string;
+  amount: number;
+  currency: string;
+}> {
+  const amount = Math.round(Number(params.amountPaise));
+  if (!Number.isFinite(amount) || amount < 100) {
+    throw new RazorpayGatewayError('Amount must be at least 100 paise (₹1.00).', 400);
+  }
+
+  const currency = (params.currency || 'INR').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw new RazorpayGatewayError('Currency must be a valid 3-letter ISO code (e.g. INR).', 400);
+  }
+
+  const receipt = (params.receipt || `rcpt_${Date.now()}`).trim().slice(0, 40);
+  const client = getRazorpayClient();
+
+  try {
+    const order = await client.orders.create({
+      amount,
+      currency,
+      receipt,
+      notes: params.notes || {},
+    });
+    return {
+      order_id: order.id,
+      amount: Number(order.amount),
+      currency: String(order.currency || currency),
+    };
+  } catch (err) {
+    if (err instanceof RazorpayGatewayError) throw err;
+    const status = extractRazorpayStatusCode(err);
+    console.error('[Razorpay] SDK order creation failed:', err);
+    if (status === 401) {
+      throw new RazorpayGatewayError('Razorpay authentication failed. Verify your API credentials.', 401);
+    }
+    throw new RazorpayGatewayError('Razorpay order creation failed. Please try again.', 500);
+  }
+}
+
 export async function createRazorpayOrderOnGateway(params: {
   amountInRupees: number;
   receipt: string;
@@ -24,37 +109,21 @@ export async function createRazorpayOrderOnGateway(params: {
   currency: string;
   keyId: string | null;
 }> {
-  const { keyId, keySecret, configured } = getRazorpayCredentials();
+  const { keyId, configured } = getRazorpayCredentials();
   const amountPaise = Math.max(100, Math.round(params.amountInRupees * 100));
 
   if (configured) {
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${auth}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: params.receipt.slice(0, 40),
-        notes: params.notes || {},
-      }),
+    const created = await createRazorpayOrderDirect({
+      amountPaise,
+      currency: 'INR',
+      receipt: params.receipt,
+      notes: params.notes,
     });
-
-    if (!rzpRes.ok) {
-      const errBody = await rzpRes.text().catch(() => '');
-      console.error('[Razorpay] Order creation failed:', rzpRes.status, errBody);
-      throw new Error('Unable to initialize Razorpay order. Please retry.');
-    }
-
-    const rzpOrder = (await rzpRes.json()) as { id: string; amount: number; currency: string };
     return {
       mode: 'razorpay',
-      razorpayOrderId: rzpOrder.id,
-      amount: rzpOrder.amount,
-      currency: rzpOrder.currency,
+      razorpayOrderId: created.order_id,
+      amount: created.amount,
+      currency: created.currency,
       keyId,
     };
   }
@@ -75,14 +144,19 @@ export function verifyRazorpayPaymentSignature(params: {
 }): boolean {
   const { keySecret, configured } = getRazorpayCredentials();
   if (!configured) {
-    // In test mode without live keys, verify deterministic HMAC signed with local runtime key or accept verified test token
-    return Boolean(params.razorpayOrderId && params.razorpayPaymentId);
+    return false;
+  }
+  const orderId = params.razorpayOrderId.trim();
+  const paymentId = params.razorpayPaymentId.trim();
+  const signature = params.razorpaySignature.trim();
+  if (!orderId || !paymentId || !signature) {
+    return false;
   }
   const expected = crypto
     .createHmac('sha256', keySecret)
-    .update(`${params.razorpayOrderId}|${params.razorpayPaymentId}`)
+    .update(`${orderId}|${paymentId}`)
     .digest('hex');
-  return safeEqualStrings(expected, params.razorpaySignature);
+  return safeEqualStrings(expected, signature);
 }
 
 export function verifyRazorpayWebhookSignature(rawBody: Buffer, signatureHeader: string): boolean {
@@ -102,40 +176,27 @@ export async function createRazorpayRefundOnGateway(params: {
   status: string;
   mode: 'razorpay' | 'test';
 }> {
-  const { keyId, keySecret, configured } = getRazorpayCredentials();
+  const { configured } = getRazorpayCredentials();
   const amountPaise = Math.max(100, Math.round(params.amountInRupees * 100));
 
   if (configured && params.razorpayPaymentId.startsWith('pay_')) {
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-    const rzpRes = await fetch(
-      `https://api.razorpay.com/v1/payments/${encodeURIComponent(params.razorpayPaymentId)}/refund`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${auth}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount: amountPaise,
-          speed: 'normal',
-          notes: { reason: params.reason || 'Admin initiated refund' },
-        }),
-      },
-    );
-
-    if (!rzpRes.ok) {
-      const errText = await rzpRes.text().catch(() => '');
-      console.error('[Razorpay] Refund API error:', rzpRes.status, errText);
+    const client = getRazorpayClient();
+    try {
+      const data = await client.payments.refund(params.razorpayPaymentId, {
+        amount: amountPaise,
+        speed: 'normal',
+        notes: { reason: params.reason || 'Admin initiated refund' },
+      });
+      return {
+        refundId: data.id,
+        amount: Math.round(Number(data.amount || amountPaise) / 100),
+        status: data.status || 'processed',
+        mode: 'razorpay',
+      };
+    } catch (err) {
+      console.error('[Razorpay] SDK refund error:', err);
       throw new Error('Razorpay refund request failed. Verify payment status in Razorpay Dashboard.');
     }
-
-    const data = (await rzpRes.json()) as { id: string; amount: number; status: string };
-    return {
-      refundId: data.id,
-      amount: Math.round(data.amount / 100),
-      status: data.status || 'processed',
-      mode: 'razorpay',
-    };
   }
 
   return {

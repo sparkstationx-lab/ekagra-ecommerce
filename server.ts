@@ -22,6 +22,8 @@ import {
   validateCouponForSubtotal,
 } from './server/store.ts';
 import {
+  RazorpayGatewayError,
+  createRazorpayOrderDirect,
   createRazorpayOrderOnGateway,
   getRazorpayCredentials,
   verifyRazorpayPaymentSignature,
@@ -485,6 +487,149 @@ async function startServer() {
       razorpayKeyId: configured ? keyId : null,
       currency: 'INR',
       supportedMethods: VALID_PAYMENT_METHODS,
+    });
+  });
+
+  app.post('/api/create-order', async (req, res) => {
+    const { amount, currency, receipt, notes } = req.body || {};
+    const parsedAmount = Number(amount);
+
+    if (!Number.isFinite(parsedAmount) || !Number.isInteger(parsedAmount) || parsedAmount < 100) {
+      res.status(400).json({ error: 'Amount must be an integer of at least 100 paise (₹1.00).' });
+      return;
+    }
+
+    const cleanCurrency = typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : 'INR';
+    const cleanReceipt = typeof receipt === 'string' && receipt.trim() ? receipt.trim().slice(0, 40) : `ekg_${Date.now()}`;
+    const cleanNotes =
+      notes && typeof notes === 'object' && !Array.isArray(notes)
+        ? Object.fromEntries(
+            Object.entries(notes as Record<string, unknown>)
+              .slice(0, 15)
+              .map(([k, v]) => [String(k).slice(0, 64), String(v ?? '').slice(0, 256)]),
+          )
+        : undefined;
+
+    try {
+      const order = await createRazorpayOrderDirect({
+        amountPaise: parsedAmount,
+        currency: cleanCurrency,
+        receipt: cleanReceipt,
+        notes: cleanNotes,
+      });
+
+      const db = getDb();
+      const nowIso = new Date().toISOString();
+      const tx: PaymentTransaction = {
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        orderId: null,
+        orderNumber: null,
+        razorpayOrderId: order.order_id,
+        razorpayPaymentId: null,
+        amount: Math.round(order.amount / 100),
+        currency: order.currency,
+        status: 'created',
+        method: 'Razorpay',
+        refundAmount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.paymentTransactions.unshift(tx);
+      persistDb(db);
+      void syncTransactionToSupabase(tx);
+
+      res.status(200).json({
+        order_id: order.order_id,
+        amount: order.amount,
+        currency: order.currency,
+      });
+    } catch (err) {
+      if (err instanceof RazorpayGatewayError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to create Razorpay order.' });
+    }
+  });
+
+  app.post('/api/verify-payment', (req, res) => {
+    const body = req.body || {};
+    const razorpayOrderId =
+      typeof body.razorpay_order_id === 'string'
+        ? body.razorpay_order_id.trim()
+        : typeof body.razorpayOrderId === 'string'
+          ? body.razorpayOrderId.trim()
+          : '';
+    const razorpayPaymentId =
+      typeof body.razorpay_payment_id === 'string'
+        ? body.razorpay_payment_id.trim()
+        : typeof body.razorpayPaymentId === 'string'
+          ? body.razorpayPaymentId.trim()
+          : '';
+    const razorpaySignature =
+      typeof body.razorpay_signature === 'string'
+        ? body.razorpay_signature.trim()
+        : typeof body.razorpaySignature === 'string'
+          ? body.razorpaySignature.trim()
+          : '';
+
+    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+      res.status(400).json({
+        verified: false,
+        error: 'Missing required payment fields: razorpay_order_id, razorpay_payment_id, razorpay_signature.',
+      });
+      return;
+    }
+
+    const { configured } = getRazorpayCredentials();
+    if (!configured) {
+      res.status(401).json({
+        verified: false,
+        error: 'Razorpay credentials are not configured on the server.',
+      });
+      return;
+    }
+
+    const isValid = verifyRazorpayPaymentSignature({
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
+    });
+
+    const db = getDb();
+    const nowIso = new Date().toISOString();
+    const tx = db.paymentTransactions.find((t) => t.razorpayOrderId === razorpayOrderId);
+
+    if (!isValid) {
+      if (tx && tx.status !== 'captured') {
+        tx.razorpayPaymentId = razorpayPaymentId;
+        tx.status = 'failed';
+        tx.errorReason = 'Signature verification failed';
+        tx.updatedAt = nowIso;
+        persistDb(db);
+        void syncTransactionToSupabase(tx);
+      }
+      res.status(400).json({
+        verified: false,
+        error: 'Invalid payment signature. Order was not marked as paid.',
+      });
+      return;
+    }
+
+    if (tx) {
+      tx.razorpayPaymentId = razorpayPaymentId;
+      tx.razorpaySignature = razorpaySignature;
+      tx.status = 'captured';
+      tx.updatedAt = nowIso;
+      persistDb(db);
+      void syncTransactionToSupabase(tx);
+    }
+
+    res.status(200).json({
+      verified: true,
+      success: true,
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: razorpayPaymentId,
     });
   });
 

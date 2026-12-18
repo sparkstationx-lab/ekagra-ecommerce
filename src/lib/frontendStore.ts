@@ -515,6 +515,7 @@ export function createFrontendOrderObject(params: {
   couponCode?: string | null;
   paymentMethod: PaymentMethod;
   paymentReference: string;
+  razorpayOrderId?: string | null;
   paymentChannelLabel: string;
   summary: FrontendCheckoutSummary;
 }): Order {
@@ -557,6 +558,7 @@ export function createFrontendOrderObject(params: {
     paymentMethod: params.paymentMethod,
     paymentStatus: isCod ? 'Pending COD' : 'Paid',
     paymentReference: params.paymentReference,
+    razorpayOrderId: isCod ? null : params.razorpayOrderId || null,
     razorpayPaymentId: isCod ? null : params.paymentReference,
     status: initialStatus,
     trackingNumber,
