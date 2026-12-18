@@ -23,7 +23,7 @@ export function PurchaseFormPage({ edition, quantity, onBack }: PurchaseFormPage
   }, [quantity]);
 
   const parsedQuantity = Math.max(1, Math.min(500, Math.floor(Number(orderQuantity) || 1)));
-  const productTitle = edition?.title ?? 'Ekagra 2027 Devotional Calendar';
+  const productTitle = edition?.title ?? 'जनवरी 2027 · Radha Naam Edition';
   const unitPrice = edition?.price ?? 199;
   const totalAmount = unitPrice * parsedQuantity;
 

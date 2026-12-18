@@ -40,14 +40,14 @@ function resolveInitialRoute(): { page: ActivePage; edition: ShowcaseEditionItem
     const params = new URLSearchParams(window.location.search);
     const productParam = params.get('product');
     const matched = productParam
-      ? PRODUCT_SHOWCASE_EDITIONS.find((e) => e.id === productParam) ?? null
+      ? PRODUCT_SHOWCASE_EDITIONS.find((e) => e.id === productParam) ?? PRODUCT_SHOWCASE_EDITIONS[0]
       : null;
     const rawQty = Number(params.get('qty') || 1);
     const qty = Number.isFinite(rawQty) && rawQty >= 1 ? Math.min(100, Math.floor(rawQty)) : 1;
     const pageParam = params.get('page');
 
     if (pageParam === 'pay-qr' || pageParam === 'purchase-form') {
-      return { page: pageParam, edition: matched, qty };
+      return { page: pageParam, edition: matched ?? PRODUCT_SHOWCASE_EDITIONS[0], qty };
     }
     if (matched) {
       return { page: 'edition', edition: matched, qty };
@@ -77,8 +77,10 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>(FRONTEND_CATEGORIES);
   const [products, setProducts] = useState<Product[]>(FRONTEND_PRODUCTS);
   const [reviews, setReviews] = useState<Review[]>(FRONTEND_REVIEWS);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [selectedEdition, setSelectedEdition] = useState<ShowcaseEditionItem | null>(initialRoute.edition);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(FRONTEND_PRODUCTS[0]);
+  const [selectedEdition, setSelectedEdition] = useState<ShowcaseEditionItem | null>(
+    initialRoute.edition ?? PRODUCT_SHOWCASE_EDITIONS[0],
+  );
   const [purchaseQty, setPurchaseQty] = useState<number>(initialRoute.qty);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
 
@@ -89,7 +91,9 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved) as CartItem[];
+      return Array.isArray(parsed) ? parsed.filter((it) => it.productId === 'jan-2027') : [];
     } catch {
       return [];
     }
@@ -99,7 +103,9 @@ export default function App() {
   const [wishlist, setWishlist] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(WISHLIST_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as string[]) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved) as string[];
+      return Array.isArray(parsed) ? parsed.filter((id) => id === 'jan-2027') : [];
     } catch {
       return [];
     }
@@ -115,26 +121,10 @@ export default function App() {
   }, []);
 
   const fetchStoreData = useCallback(async () => {
-    try {
-      const [catRes, prodRes, revRes] = await Promise.all([
-        apiRequest<{ categories: Category[] }>('/api/categories'),
-        apiRequest<{ products: Product[] }>('/api/products'),
-        apiRequest<{ reviews: Review[] }>('/api/reviews'),
-      ]);
-      if (Array.isArray(catRes.categories) && catRes.categories.length > 0) {
-        setCategories(catRes.categories);
-      }
-      if (Array.isArray(prodRes.products) && prodRes.products.length > 0) {
-        setProducts(prodRes.products);
-      }
-      if (Array.isArray(revRes.reviews) && revRes.reviews.length > 0) {
-        setReviews(revRes.reviews);
-      }
-    } catch {
-      // Frontend-first catalog remains active when backend API is unavailable
-    } finally {
-      setLoadingCatalog(false);
-    }
+    setCategories(FRONTEND_CATEGORIES);
+    setProducts(FRONTEND_PRODUCTS);
+    setReviews(FRONTEND_REVIEWS);
+    setLoadingCatalog(false);
   }, []);
 
   useEffect(() => {
@@ -179,20 +169,20 @@ export default function App() {
     if (page === 'edition' && selectedEdition) return; // handled by EditionDetailView
     const metaMap: Record<ActivePage, [string, string]> = {
       home: [
-        'Ekagra — Fine Calendar Publishing & Online Store',
-        'Make every month special with Ekagra. Create and order archival custom calendars online in India.',
+        'Ekagra — जनवरी 2027 · Radha Naam Wall Calendar',
+        'Order the Ekagra January 2027 · Radha Naam 14-page archival wall calendar online across India.',
       ],
       products: [
-        'Products — Ekagra',
-        'Browse all published calendar editions in the dedicated Ekagra products column.',
+        'जनवरी 2027 · Radha Naam Edition — Ekagra',
+        '14-page (front & back) 2027 devotional calendar crafted in Gwalior with pan-India delivery.',
       ],
       edition: [
-        '2027 Calendar Edition — Ekagra',
+        'जनवरी 2027 · Radha Naam Edition — Ekagra',
         'Archival 14-page 2027 devotional calendar edition printed in Gwalior.',
       ],
       qr: [
-        'Scan Catalog QR Code — Ekagra',
-        'Scan the Ekagra product QR code for 2027 calendar pricing and direct ordering.',
+        'Scan Order QR Code — Ekagra',
+        'Scan the Ekagra QR code for January 2027 Radha Naam calendar pricing and direct ordering.',
       ],
       'pay-qr': [
         'Scan and Continue to Pay — Ekagra',
@@ -203,13 +193,16 @@ export default function App() {
         'Enter your name, delivery address, and phone number to send your order.',
       ],
       catalog: [
-        'Calendar Store — Ekagra',
-        'Browse published calendar editions available in the Ekagra online store.',
+        'जनवरी 2027 · Radha Naam Edition — Ekagra',
+        'Order the 14-page 2027 devotional calendar edition in the Ekagra online store.',
       ],
-      product: ['Calendar Edition — Ekagra', 'Archival calendar edition printed in Gwalior.'],
-      checkout: ['Secure Checkout — Ekagra', 'Pay via Razorpay UPI, Cards, Net Banking, Wallets, or COD.'],
-      account: ['My Account & Order History — Ekagra', 'Sign in to manage addresses, track orders, and download GST invoices.'],
-      admin: ['Store Admin Console — Ekagra', 'Manage products, inventory, orders, refunds, coupons, shipping, and GST.'],
+      product: [
+        'जनवरी 2027 · Radha Naam Edition — Ekagra',
+        'Archival 2027 devotional calendar edition printed in Gwalior.',
+      ],
+      checkout: ['Secure Checkout — Ekagra', 'Pay via UPI, Cards, Net Banking, or COD.'],
+      account: ['My Orders & Tracking — Ekagra', 'Track your order, download GST invoices, or manage your account.'],
+      admin: ['Store Admin Console — Ekagra', 'Manage product inventory, orders, coupons, shipping, and GST.'],
       info: ['Customer Care, FAQ & Studio Contact — Ekagra', 'Frequently asked questions, shipping policy, and studio contact.'],
     };
     const [t, d] = metaMap[page];
@@ -551,15 +544,11 @@ export default function App() {
               {page === 'product' && selectedProduct && (
                 <ProductDetailView
                   product={selectedProduct}
-                  relatedProducts={products.filter(
-                    (p) =>
-                      p.id !== selectedProduct.id &&
-                      (p.categorySlug === selectedProduct.categorySlug || p.isBestSeller),
-                  )}
+                  relatedProducts={[]}
                   isWished={wishlist.includes(selectedProduct.id)}
                   userName={user?.name}
                   authToken={authToken}
-                  onBack={() => handleNavigate('catalog')}
+                  onBack={() => handleNavigate('products')}
                   onSelectProduct={handleSelectProduct}
                   onAddToCart={handleDetailedAdd}
                   onBuyNow={handleBuyNow}
@@ -624,7 +613,7 @@ export default function App() {
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveCartItem}
         onCheckout={() => handleNavigate('checkout')}
-        onBrowseCatalog={() => handleNavigate('catalog', { category: 'all' })}
+        onBrowseCatalog={() => handleNavigate('products')}
       />
 
       {/* Subtle Bottom-Right Toast Notification */}

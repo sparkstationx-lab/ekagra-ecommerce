@@ -961,7 +961,9 @@ export function CheckoutView({
                             summary.selectedShippingMethod.estimatedDaysMax,
                           )}
                         </strong>{' '}
-                        · Flat rigid protective mailer · Cash on Delivery available
+                        ({summary.selectedShippingMethod.estimatedDaysMin}–
+                        {summary.selectedShippingMethod.estimatedDaysMax} days) · Flat rigid
+                        protective mailer · Cash on Delivery available
                       </p>
                     </div>
                   </div>

@@ -9,7 +9,7 @@ const FAQS = [
   },
   {
     q: 'How long does delivery take across India?',
-    a: 'Orders dispatch from our Gwalior studio and arrive across India in 5–7 days.',
+    a: 'Orders dispatch from our Gwalior studio and arrive across India in 5–10 days.',
   },
   {
     q: 'Which Indian payment methods are accepted?',

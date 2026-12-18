@@ -24,11 +24,11 @@ export function QrCatalogPage({ onNavigate }: QrCatalogPageProps) {
             Ekagra · Direct QR Ordering
           </p>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-            Scan Catalog QR Code
+            Scan Order QR Code
           </h1>
           <p className="mt-2 text-sm text-[#52525B] max-w-xl">
-            Scan our official Ekagra catalog QR code with your phone camera for instant 2027
-            calendar details, ₹199 pricing, and direct ordering across India.
+            Scan our official Ekagra QR code with your phone camera for the जनवरी 2027 · Radha Naam
+            Calendar details, ₹199 pricing, and direct ordering across India.
           </p>
         </div>
 
@@ -38,7 +38,7 @@ export function QrCatalogPage({ onNavigate }: QrCatalogPageProps) {
             onClick={() => onNavigate('products')}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap min-h-[40px]"
           >
-            <span>Browse 2027 Products</span>
+            <span>View 2027 Calendar</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
           <a

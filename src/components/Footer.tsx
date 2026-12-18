@@ -37,15 +37,24 @@ export function Footer({ categories, onNavigate }: FooterProps) {
 
           {/* Shop Links */}
           <div className="lg:col-span-3">
-            <h3 className="text-xs font-semibold text-[#18181B] mb-4">Products & Store</h3>
+            <h3 className="text-xs font-semibold text-[#18181B] mb-4">Product &amp; Store</h3>
             <ul className="space-y-2.5 text-sm">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('home')}
+                  className="hover:text-[#18181B] transition-colors"
+                >
+                  Home
+                </button>
+              </li>
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigate('products')}
                   className="hover:text-[#18181B] transition-colors font-medium text-[#18181B]"
                 >
-                  All Products
+                  जनवरी 2027 · Radha Naam Edition
                 </button>
               </li>
               <li>
@@ -54,43 +63,18 @@ export function Footer({ categories, onNavigate }: FooterProps) {
                   onClick={() => onNavigate('qr')}
                   className="hover:text-[#18181B] transition-colors"
                 >
-                  Catalog QR Code
+                  Order QR Code
                 </button>
               </li>
-              {categories.length > 0 ? (
-                categories.slice(0, 5).map((cat) => (
-                  <li key={cat.id}>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('catalog', { category: cat.slug })}
-                      className="hover:text-[#18181B] transition-colors"
-                    >
-                      {cat.name}
-                    </button>
-                  </li>
-                ))
-              ) : (
-                <>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('catalog', { category: 'all' })}
-                      className="hover:text-[#18181B] transition-colors"
-                    >
-                      Collections
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('home')}
-                      className="hover:text-[#18181B] transition-colors"
-                    >
-                      Home
-                    </button>
-                  </li>
-                </>
-              )}
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('checkout')}
+                  className="hover:text-[#18181B] transition-colors"
+                >
+                  Checkout
+                </button>
+              </li>
             </ul>
           </div>
 

@@ -1,18 +1,14 @@
 import { useState } from 'react';
 import {
   ArrowRight,
-  Heart,
   Mail,
   MapPin,
   MessageCircle,
   Phone,
-  ShoppingBag,
   Star,
 } from 'lucide-react';
 import type { Category, Product, Review } from '../types';
-import { formatINR, getDiscountPercent } from '../lib/format';
 import { apiRequest } from '../lib/api';
-import { CalendarVisual } from './CalendarVisual';
 import { ProductEditionGallery, type ShowcaseEditionItem } from './ProductEditionGallery';
 import { SacredInvocationBanner } from './SacredInvocationBanner';
 import type { ActivePage } from './Header';
@@ -30,8 +26,6 @@ interface HomeViewProps {
   onToggleWishlist: (productId: string) => void;
 }
 
-type ShowcaseTab = 'all' | 'featured' | 'bestsellers' | 'new' | 'offers';
-
 const CRAFT_PILLARS = [
   {
     index: '01.',
@@ -43,42 +37,29 @@ const CRAFT_PILLARS = [
     index: '02.',
     title: 'In-House Gwalior Print Craft',
     detail:
-      'Every edition is proofed, color-calibrated, and finished directly at our Sikandar Kampoo press for consistent sharpness across every print run.',
+      'Every copy is proofed, color-calibrated, and finished directly at our Sikandar Kampoo press for consistent sharpness across every print run.',
   },
   {
     index: '03.',
-    title: 'Pan-India Dispatch in 5–7 Days',
+    title: 'Pan-India Dispatch in 5–10 Days',
     detail:
       'Packed flat in protective rigid mailers with tracked courier dispatch across India, backed by direct phone and WhatsApp assistance.',
   },
 ];
 
 export function HomeView({
-  categories,
   products,
   reviews,
-  wishlist,
   onNavigate,
   onSelectProduct,
   onSelectEdition,
   onAddEditionToCart,
-  onQuickAdd,
-  onToggleWishlist,
 }: HomeViewProps) {
-  const [activeTab, setActiveTab] = useState<ShowcaseTab>('all');
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submittingNl, setSubmittingNl] = useState(false);
 
-  const showcaseProducts = products
-    .filter((p) => {
-      if (activeTab === 'all') return true;
-      if (activeTab === 'featured') return p.isFeatured;
-      if (activeTab === 'bestsellers') return p.isBestSeller;
-      if (activeTab === 'new') return p.isNewArrival;
-      return p.isSeasonalOffer;
-    })
-    .slice(0, 6);
+  const singleProduct = products[0];
 
   const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,23 +93,25 @@ export function HomeView({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
           <div className="max-w-2xl">
             <p className="text-xs font-medium tracking-wide text-[#52525B] mb-3">
-              Ekagra Print &amp; Publishing · Gwalior · 2027 Editions
+              Ekagra Print &amp; Publishing · Gwalior · 2027 Single Edition
             </p>
             <h1 className="font-serif text-[clamp(2.4rem,4vw,3.75rem)] font-semibold leading-[1.06] tracking-tight text-[#18181B]">
               Make Every Month Special
             </h1>
             <p className="mt-4 text-[15px] sm:text-base leading-relaxed text-[#52525B] max-w-xl">
-              Fine devotional artwork and archival 2027 print calendars crafted on heavy glossy paper
-              at our Gwalior studio—prepared for homes, mandirs, and thoughtful gifting across
-              India.
+              Featuring our signature जनवरी 2027 · Radha Naam Wall Calendar crafted on heavy
+              glossy paper at our Gwalior studio—prepared for homes, mandirs, and thoughtful gifting
+              across India.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => onNavigate('products')}
+                onClick={() =>
+                  singleProduct ? onSelectProduct(singleProduct) : onNavigate('products')
+                }
                 className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[44px]"
               >
-                <span>Explore Products · ₹199</span>
+                <span>Order Calendar · ₹199</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -145,11 +128,11 @@ export function HomeView({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 lg:gap-8 pt-6 lg:pt-0 border-t lg:border-t-0 border-[#E4E4E7] shrink-0">
             <div>
               <div className="font-mono text-lg font-bold tabular-nums text-[#18181B]">₹199</div>
-              <div className="text-xs text-[#52525B] mt-0.5">2027 Calendar</div>
+              <div className="text-xs text-[#52525B] mt-0.5">जनवरी 2027 Edition</div>
             </div>
             <div>
               <div className="font-mono text-lg font-semibold tabular-nums text-[#18181B]">
-                5–7 Days
+                5–10 Days
               </div>
               <div className="text-xs text-[#52525B] mt-0.5">Pan-India Delivery</div>
             </div>
@@ -163,87 +146,62 @@ export function HomeView({
         </div>
       </section>
 
-      {/* 3. SEPARATE PRODUCTS COLUMN & DIRECT QR ORDERING */}
+      {/* 2. DEDICATED SINGLE-PRODUCT SHOWCASE */}
       <section
         id="products-column"
         className="border-t border-[#E4E4E7]/80 bg-white/86 backdrop-blur-md py-16 lg:py-20"
       >
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            {/* Left Intro & Controls Column */}
+            {/* Left Intro & Direct Specs Column */}
             <div className="lg:col-span-4 space-y-6 lg:sticky lg:top-24">
               <div>
                 <p className="text-xs font-medium text-[#1E3A8A] mb-2">
-                  Products · Direct Ordering
+                  Signature Release · Direct Ordering
                 </p>
                 <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-                  Ekagra Products
+                  जनवरी 2027 · Radha Naam Edition
                 </h2>
                 <p className="mt-3 text-sm text-[#52525B] leading-relaxed">
-                  Scan our official catalog QR code for instant product access, or browse published
-                  2027 print editions shipped across India in 5–7 days.
+                  नाम ही जीवन है, नाम ही आधार है — our exclusive 14-page (front &amp; back) 2027
+                  Vikram Samvat 2083 devotional wall calendar, shipped across India in 5–10 days.
                 </p>
               </div>
 
-              {products.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter products">
-                  {[
-                    { id: 'all' as ShowcaseTab, label: `All (${products.length})` },
-                    { id: 'featured' as ShowcaseTab, label: 'Featured' },
-                    { id: 'bestsellers' as ShowcaseTab, label: 'Best Sellers' },
-                    { id: 'new' as ShowcaseTab, label: 'New Arrivals' },
-                    { id: 'offers' as ShowcaseTab, label: 'Seasonal Offers' },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === tab.id}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                        activeTab === tab.id
-                          ? 'bg-[#18181B] text-white'
-                          : 'bg-[#F4F4F5] text-[#52525B] hover:text-[#18181B]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+              <div className="pt-4 border-t border-[#E4E4E7] space-y-2.5 text-xs text-[#52525B]">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[#71717A]">2027 Calendar Price</span>
+                  <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
+                    ₹199
+                  </span>
                 </div>
-              ) : (
-                <div className="pt-4 border-t border-[#E4E4E7] space-y-2.5 text-xs text-[#52525B]">
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#71717A]">2027 Calendar Price</span>
-                    <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
-                      ₹199
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#71717A]">Order Desk</span>
-                    <span className="font-mono font-semibold text-[#18181B] tabular-nums">
-                      +91 8770636787
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#71717A]">Studio Email</span>
-                    <span className="font-medium text-[#18181B]">ekagra530@gmail.com</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#71717A]">Pan-India Dispatch</span>
-                    <span className="font-mono font-semibold text-[#18181B] tabular-nums">
-                      5–7 Days
-                    </span>
-                  </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[#71717A]">Dimensions</span>
+                  <span className="font-mono font-semibold text-[#18181B] tabular-nums">
+                    48 cm × 73 cm
+                  </span>
                 </div>
-              )}
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[#71717A]">Pages</span>
+                  <span className="font-semibold text-[#18181B]">14 pages (front &amp; back)</span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[#71717A]">Order Desk</span>
+                  <span className="font-mono font-semibold text-[#18181B] tabular-nums">
+                    +91 8770636787
+                  </span>
+                </div>
+              </div>
 
               <div className="pt-4 border-t border-[#E4E4E7] flex flex-wrap gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onNavigate('products')}
+                  onClick={() =>
+                    singleProduct ? onSelectProduct(singleProduct) : onNavigate('products')
+                  }
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap min-h-[40px]"
                 >
-                  <span>Open Products Page</span>
+                  <span>View Specifications</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
@@ -256,179 +214,18 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Right Separate Products Column */}
-            <div className="lg:col-span-8 space-y-8">
+            {/* Right Single-Product Showcase Module */}
+            <div className="lg:col-span-8">
               <ProductEditionGallery
-                columns={3}
                 onSelectEdition={onSelectEdition}
                 onAddEditionToCart={onAddEditionToCart}
               />
-
-              {showcaseProducts.length > 0 && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                    {showcaseProducts.map((product) => {
-                      const savedPct = getDiscountPercent(product.price, product.compareAtPrice);
-                      const isWished = wishlist.includes(product.id);
-                      return (
-                        <article
-                          key={product.id}
-                          className="group flex flex-col bg-[#FAFAF9] border border-[#E4E4E7] rounded-lg overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                        >
-                          <div className="relative aspect-[4/3] bg-[#EFEFF1] overflow-hidden">
-                            <button
-                              type="button"
-                              onClick={() => onSelectProduct(product)}
-                              className="w-full h-full block text-left"
-                            >
-                              <CalendarVisual
-                                imageUrl={product.images[0]}
-                                artworkVariant={product.artworkVariant}
-                                alt={product.name}
-                                className="transition-transform duration-300 group-hover:scale-[1.03]"
-                              />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onToggleWishlist(product.id)}
-                              aria-label={isWished ? 'Remove from wishlist' : 'Save to wishlist'}
-                              className="absolute top-3 right-3 w-9 h-9 rounded-md bg-white/90 hover:bg-white text-[#18181B] inline-flex items-center justify-center transition-colors shadow-xs"
-                            >
-                              <Heart
-                                className={`w-4 h-4 ${isWished ? 'fill-[#1E3A8A] text-[#1E3A8A]' : ''}`}
-                              />
-                            </button>
-                          </div>
-
-                          <div className="p-5 flex-1 flex flex-col justify-between bg-white">
-                            <div>
-                              <div className="flex items-center justify-between gap-2 text-xs text-[#71717A] mb-1.5">
-                                <span className="truncate">
-                                  {product.categoryName} · {product.dimensions}
-                                </span>
-                                <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#18181B] shrink-0">
-                                  <Star className="w-3 h-3 fill-[#926C15] text-[#926C15]" />
-                                  {product.rating.toFixed(1)}
-                                </span>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => onSelectProduct(product)}
-                                className="text-left block w-full"
-                              >
-                                <h3 className="text-[15px] font-semibold text-[#18181B] group-hover:text-[#1E3A8A] transition-colors leading-snug">
-                                  {product.name}
-                                </h3>
-                              </button>
-                              <p className="mt-1.5 text-xs text-[#52525B] line-clamp-2 leading-relaxed">
-                                {product.shortDescription}
-                              </p>
-                            </div>
-
-                            <div className="mt-4 pt-4 border-t border-[#F4F4F5] flex items-center justify-between gap-3">
-                              <div className="flex items-baseline gap-2 font-mono tabular-nums">
-                                <span className="text-[15px] font-semibold text-[#18181B]">
-                                  {formatINR(product.price)}
-                                </span>
-                                {product.compareAtPrice > product.price && (
-                                  <>
-                                    <span className="text-xs text-[#71717A] line-through">
-                                      {formatINR(product.compareAtPrice)}
-                                    </span>
-                                    <span className="text-xs font-medium text-[#1E3A8A]">
-                                      Save {savedPct}%
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => onQuickAdd(product)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#18181B] bg-[#F4F4F5] hover:bg-[#18181B] hover:text-white rounded-md transition-colors whitespace-nowrap shrink-0"
-                              >
-                                <ShoppingBag className="w-3.5 h-3.5" />
-                                <span>Add</span>
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mt-6">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('products')}
-                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-[#18181B] bg-[#FAFAF9] border border-[#D4D4D8] hover:border-[#18181B] rounded-md transition-colors whitespace-nowrap"
-                    >
-                      <span>View All {products.length} Products</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </>
-              )}
             </div>
           </div>
         </div>
       </section>
 
-      {/* OPTIONAL COLLECTIONS DIRECTORY (renders automatically if categories exist) */}
-      {categories.length > 0 && (
-        <section id="collections-directory" className="border-t border-[#E4E4E7] py-16 lg:py-20">
-          <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-              <div>
-                <p className="text-xs font-medium text-[#52525B] mb-2">Browse Editions</p>
-                <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-                  Published Collections
-                </h2>
-              </div>
-              <p className="text-sm text-[#52525B] max-w-md">
-                Explore curated editions published in your Ekagra storefront.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => onNavigate('catalog', { category: cat.slug })}
-                  className="group text-left bg-white border border-[#E4E4E7] rounded-lg overflow-hidden hover:border-[#18181B] transition-all flex flex-col"
-                >
-                  <div className="aspect-[4/3] bg-[#EFEFF1] overflow-hidden">
-                    <CalendarVisual
-                      imageUrl={cat.imageUrl}
-                      artworkVariant={cat.artworkVariant}
-                      alt={cat.name}
-                      className="transition-transform duration-300 group-hover:scale-[1.04]"
-                    />
-                  </div>
-                  <div className="p-4 flex-1 flex flex-col justify-between">
-                    <div>
-                      <h3 className="text-sm font-semibold text-[#18181B] group-hover:text-[#1E3A8A] transition-colors">
-                        {cat.name}
-                      </h3>
-                      <p className="text-xs text-[#52525B] mt-1 line-clamp-2 leading-relaxed">
-                        {cat.tagline}
-                      </p>
-                    </div>
-                    <div className="mt-3 text-xs font-medium text-[#18181B] inline-flex items-center gap-1">
-                      <span>Explore</span>
-                      <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* OPTIONAL VERIFIED REVIEWS (renders automatically if reviews exist) */}
+      {/* 3. VERIFIED CUSTOMER REVIEWS */}
       {reviews.length > 0 && (
         <section className="border-t border-[#E4E4E7]/80 bg-white/80 backdrop-blur-md py-16 lg:py-20">
           <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -472,7 +269,6 @@ export function HomeView({
 
       {/* 4. CRAFTSMANSHIP, GWALIOR STUDIO & DISPATCH */}
       <section className="border-t border-[#E4E4E7]/80 bg-[#FFFDF8]/84 backdrop-blur-md">
-        {/* Editorial Craftsmanship Pillars */}
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
             <div className="lg:col-span-4">
@@ -539,7 +335,7 @@ export function HomeView({
 
               <div className="pt-1 flex flex-wrap items-center gap-3">
                 <a
-                  href="https://wa.me/918770636787?text=Hello%20Ekagra%2C%20I%20would%20like%20to%20know%20more%20about%20your%202027%20editions."
+                  href="https://wa.me/918770636787?text=Hello%20Ekagra%2C%20I%20would%20like%20to%20order%20the%20January%202027%20Radha%20Naam%20Calendar."
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md transition-colors whitespace-nowrap min-h-[40px]"
@@ -562,11 +358,11 @@ export function HomeView({
               <div>
                 <p className="text-xs text-zinc-400 mb-2">The Ekagra Dispatch</p>
                 <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-white">
-                  Early Access to Limited Print Runs &amp; Seasonal Offers
+                  Updates &amp; Special Print Offers
                 </h3>
                 <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-                  Subscribe for collector edition announcements, festival print previews, and ₹150
-                  off your first studio order.
+                  Subscribe for dispatch notifications, bulk mandir gifting rates, and code
+                  WELCOME15 for 15% off your order.
                 </p>
               </div>
 

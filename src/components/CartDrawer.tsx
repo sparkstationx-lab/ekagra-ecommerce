@@ -82,7 +82,7 @@ export function CartDrawer({
               <ShoppingBag className="w-10 h-10 text-[#A1A1AA] mb-3" />
               <h3 className="font-serif text-xl font-semibold text-[#18181B]">Your bag is empty</h3>
               <p className="text-xs text-[#52525B] mt-1 max-w-xs">
-                Explore our 2027 fine-art wall, walnut desk, Panchang, or custom photo calendars.
+                Add our January 2027 · Radha Naam Wall Calendar Edition (₹199) to start your order.
               </p>
               <button
                 type="button"
@@ -92,7 +92,7 @@ export function CartDrawer({
                 }}
                 className="mt-5 px-5 py-2.5 text-xs font-semibold bg-[#18181B] text-white hover:bg-[#1E3A8A] rounded-md transition-colors"
               >
-                Explore Collections
+                View Calendar
               </button>
             </div>
           ) : (

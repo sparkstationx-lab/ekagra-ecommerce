@@ -86,12 +86,12 @@ export function ProductQrCard({ compact = false, showPaymentLogos = false }: Pro
             </div>
 
             <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#18181B] leading-tight">
-              Ekagra Product Catalog & Direct Ordering
+              Ekagra 2027 Calendar · Direct Ordering
             </h3>
 
             <p className="text-sm text-[#52525B] leading-relaxed">
-              Scan this QR code with your phone camera to connect directly with Ekagra for our
-              2027 print editions, pricing, and pan-India delivery in 5–7 days.
+              Scan this QR code with your phone camera to order the जनवरी 2027 · Radha Naam
+              Calendar Edition with pan-India delivery in 5–10 days.
             </p>
 
             <div className="pt-3 border-t border-[#F4F4F5] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-[#52525B]">

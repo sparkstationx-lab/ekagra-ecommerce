@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
   Maximize2,
   MessageCircle,
   Minus,
@@ -16,8 +14,6 @@ import {
 } from 'lucide-react';
 import {
   CALENDAR_DIMENSIONS,
-  CALENDAR_EDITION_PRICE,
-  PRODUCT_SHOWCASE_EDITIONS,
   type ShowcaseEditionItem,
 } from './ProductEditionGallery';
 import { updateSeoForPage } from '../lib/format';
@@ -38,25 +34,12 @@ interface EditionDetailViewProps {
 export function EditionDetailView({
   edition,
   onBack,
-  onSelectEdition,
   onScanAndPay,
   onAddEditionToCart,
-  onNavigate: _onNavigate,
 }: EditionDetailViewProps) {
   const [quantity, setQuantity] = useState(1);
   const [zoomOpen, setZoomOpen] = useState(false);
 
-  const currentIdx = PRODUCT_SHOWCASE_EDITIONS.findIndex((item) => item.id === edition.id);
-  const prevEdition =
-    currentIdx > 0
-      ? PRODUCT_SHOWCASE_EDITIONS[currentIdx - 1]
-      : PRODUCT_SHOWCASE_EDITIONS[PRODUCT_SHOWCASE_EDITIONS.length - 1];
-  const nextEdition =
-    currentIdx >= 0 && currentIdx < PRODUCT_SHOWCASE_EDITIONS.length - 1
-      ? PRODUCT_SHOWCASE_EDITIONS[currentIdx + 1]
-      : PRODUCT_SHOWCASE_EDITIONS[0];
-
-  const otherEditions = PRODUCT_SHOWCASE_EDITIONS.filter((item) => item.id !== edition.id);
   const totalAmount = edition.price * quantity;
 
   useEffect(() => {
@@ -74,7 +57,7 @@ export function EditionDetailView({
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-12">
-      {/* Top Back Bar & Sheet Switcher */}
+      {/* Top Back Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <button
           type="button"
@@ -82,35 +65,17 @@ export function EditionDetailView({
           className="inline-flex items-center gap-2 text-xs font-semibold text-[#52525B] hover:text-[#18181B] transition-colors min-h-[36px]"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to All Products</span>
+          <span>Back to Home</span>
         </button>
 
-        <div className="flex items-center gap-2 text-xs">
-          <button
-            type="button"
-            onClick={() => onSelectEdition(prevEdition)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-white/95 border border-[#E4E4E7] hover:border-[#18181B] text-[#18181B] font-medium transition-colors"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" />
-            <span>Previous</span>
-          </button>
-          <span className="font-mono text-[#71717A] px-1 tabular-nums">
-            {currentIdx + 1} / {PRODUCT_SHOWCASE_EDITIONS.length}
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectEdition(nextEdition)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-white/95 border border-[#E4E4E7] hover:border-[#18181B] text-[#18181B] font-medium transition-colors"
-          >
-            <span>Next</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <span className="font-mono text-xs text-[#71717A] tabular-nums">
+          SKU: EKG-2027-002 · {edition.hindiMonth}
+        </span>
       </div>
 
-      {/* Main 2-Column Product Layout */}
+      {/* Main 2-Column Single-Product Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-        {/* Left: High-Res Calendar Sheet Preview & Thumbnails */}
+        {/* Left: High-Res Calendar Sheet Preview */}
         <div className="lg:col-span-7 space-y-5">
           <div className="relative bg-[#F7F2E8] border border-[#E4E4E7] rounded-lg overflow-hidden shadow-xs">
             <button
@@ -131,38 +96,6 @@ export function EditionDetailView({
               </span>
             </button>
           </div>
-
-          {/* All 6 Sample Sheet Switcher Strip */}
-          <div className="bg-white/92 backdrop-blur-md border border-[#E4E4E7] rounded-lg p-4">
-            <p className="text-xs font-semibold text-[#18181B] mb-3">
-              Switch Edition Sheet ({PRODUCT_SHOWCASE_EDITIONS.length} Sample Plates)
-            </p>
-            <div className="grid grid-cols-6 gap-2 sm:gap-3">
-              {PRODUCT_SHOWCASE_EDITIONS.map((item) => {
-                const isActive = item.id === edition.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectEdition(item)}
-                    aria-label={item.title}
-                    className={`rounded-md overflow-hidden border-2 bg-[#F7F2E8] aspect-[2/3] transition-all ${
-                      isActive
-                        ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/20'
-                        : 'border-transparent opacity-75 hover:opacity-100 hover:border-[#D4D4D8]'
-                    }`}
-                  >
-                    <img
-                      src={item.imageUrl}
-                      alt={item.code}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
         {/* Right: Sticky Product Details & Ordering Panel */}
@@ -180,6 +113,7 @@ export function EditionDetailView({
               <span className="font-mono text-3xl font-bold text-[#18181B] tabular-nums">
                 ₹{edition.price}
               </span>
+              <span className="text-sm font-mono text-[#71717A] line-through">₹299</span>
               <span className="text-xs sm:text-sm font-bold text-[#18181B]">
                 14 pages per calendar (front &amp; back)
               </span>
@@ -290,7 +224,7 @@ export function EditionDetailView({
           <div className="pt-4 border-t border-[#E4E4E7] space-y-2.5 text-xs text-[#52525B]">
             <div className="flex items-center gap-2">
               <Truck className="w-4 h-4 text-[#1E3A8A] shrink-0" />
-              <span>Pan-India tracked courier dispatch in 5–7 days</span>
+              <span>Pan-India tracked courier dispatch in 5–10 days · Free delivery over ₹499</span>
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0" />
@@ -299,53 +233,6 @@ export function EditionDetailView({
           </div>
         </div>
       </div>
-
-      {/* Other Editions Grid */}
-      <section className="mt-16 pt-12 border-t border-[#E4E4E7]">
-        <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-          <div>
-            <p className="text-xs font-medium text-[#1E3A8A] mb-1">2027 Edition Plates</p>
-            <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[#18181B]">
-              More Products from This Collection
-            </h2>
-          </div>
-          <span className="font-mono text-xs font-semibold text-[#52525B] tabular-nums">
-            ₹{CALENDAR_EDITION_PRICE} · 14 pages (front &amp; back)
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {otherEditions.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectEdition(item)}
-              className="group text-left bg-white/95 border border-[#E4E4E7] hover:border-[#18181B] rounded-lg overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
-            >
-              <div className="w-full aspect-[2/3] bg-[#F7F2E8] overflow-hidden">
-                <img
-                  src={item.imageUrl}
-                  alt={item.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-              </div>
-              <div className="p-3 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-[#71717A] tabular-nums">
-                  <span className="truncate">{item.code}</span>
-                  <span className="font-bold text-[#18181B]">₹{item.price}</span>
-                </div>
-                <h3 className="font-serif text-sm font-semibold text-[#18181B] group-hover:text-[#1E3A8A] line-clamp-2 leading-snug">
-                  {item.title}
-                </h3>
-                <p className="text-[10px] font-mono text-[#52525B] tabular-nums">
-                  {CALENDAR_DIMENSIONS}
-                </p>
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
 
       {/* Fullscreen Zoom Modal */}
       {zoomOpen && (
