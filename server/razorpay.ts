@@ -90,11 +90,28 @@ export async function createRazorpayOrderDirect(params: {
   } catch (err) {
     if (err instanceof RazorpayGatewayError) throw err;
     const status = extractRazorpayStatusCode(err);
-    console.error('[Razorpay] SDK order creation failed:', err);
+    const desc =
+      err && typeof err === 'object' && 'error' in err
+        ? String((err as { error?: { description?: unknown } }).error?.description || 'Unknown error')
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     if (status === 401) {
-      throw new RazorpayGatewayError('Razorpay authentication failed. Verify your API credentials.', 401);
+      console.warn(`[Razorpay] Order creation rejected (401): ${desc}`);
+      throw new RazorpayGatewayError(
+        'Razorpay authentication failed (401). Your Razorpay API Key ID / Secret may be revoked or invalid — please update RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET with an active key pair from your Razorpay Dashboard.',
+        401,
+      );
     }
-    throw new RazorpayGatewayError('Razorpay order creation failed. Please try again.', 500);
+    if (desc.toLowerCase().includes('access denied')) {
+      console.warn(`[Razorpay] Order creation rejected (Access Denied): ${desc}`);
+      throw new RazorpayGatewayError(
+        'Razorpay returned Access Denied for this live key. Verify in your Razorpay Dashboard that Live Mode & KYC activation are approved for API orders.',
+        403,
+      );
+    }
+    console.warn(`[Razorpay] Order creation failed (${status}): ${desc}`);
+    throw new RazorpayGatewayError(`Razorpay order creation failed: ${desc}`, 500);
   }
 }
 

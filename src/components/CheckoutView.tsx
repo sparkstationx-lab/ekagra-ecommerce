@@ -11,6 +11,7 @@ import {
   Lock,
   Mail,
   MapPin,
+  MessageCircle,
   Minus,
   Package,
   Plus,
@@ -92,6 +93,69 @@ const BANKS = [
   'Punjab National Bank',
 ];
 
+const BUSINESS_WHATSAPP_NUMBER = '918770636787';
+
+function buildOrderWhatsAppMessage(order: Order): string {
+  const isCod = order.paymentMethod === 'Cash on Delivery';
+  const itemLines = order.items.map(
+    (item, idx) =>
+      `${idx + 1}. ${item.name} (${item.selectedSize}${item.selectedPaper ? `, ${item.selectedPaper}` : ''}) × ${item.quantity} — ${formatINR(item.unitPrice * item.quantity)}`,
+  );
+
+  const addressParts = [
+    order.shippingAddress.line1,
+    order.shippingAddress.line2,
+    `${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.pinCode}`,
+  ].filter(Boolean);
+
+  const lines = [
+    isCod
+      ? 'Namaste Ekagra, I would like to confirm my Cash on Delivery (COD) order:'
+      : 'Namaste Ekagra, I have completed online payment and would like to finish my order:',
+    '',
+    `Order ID: ${order.orderNumber}`,
+    `Tracking ID: ${order.trackingNumber}`,
+    `Payment Method: ${order.paymentMethod} (${order.paymentStatus})`,
+    ...(order.paymentReference ? [`Payment Ref: ${order.paymentReference}`] : []),
+    '',
+    'Items Ordered:',
+    ...itemLines,
+    '',
+    `Subtotal: ${formatINR(order.subtotal)}`,
+    ...(order.discount > 0 ? [`Discount${order.couponCode ? ` (${order.couponCode})` : ''}: -${formatINR(order.discount)}`] : []),
+    `Delivery (${order.shippingMethodName}): ${order.shippingFee === 0 ? 'FREE' : formatINR(order.shippingFee)}`,
+    ...(order.codFee > 0 ? [`COD Handling Fee: ${formatINR(order.codFee)}`] : []),
+    `Total Amount: ${formatINR(order.totalAmount)}`,
+    '',
+    'Customer Information:',
+    `Name: ${order.customerName}`,
+    `Phone: +91 ${order.customerPhone}`,
+    `Email: ${order.customerEmail}`,
+    `Delivery Address: ${addressParts.join(', ')}`,
+    ...(order.customerGstin ? [`GSTIN: ${order.customerGstin}`] : []),
+  ];
+
+  return lines.join('\n');
+}
+
+function buildOrderWhatsAppUrl(order: Order): string {
+  return `https://wa.me/${BUSINESS_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+    buildOrderWhatsAppMessage(order),
+  )}`;
+}
+
+function redirectToWhatsAppOrder(order: Order): string {
+  const waUrl = buildOrderWhatsAppUrl(order);
+  const link = document.createElement('a');
+  link.href = waUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  return waUrl;
+}
+
 export function CheckoutView({
   items,
   user,
@@ -163,6 +227,7 @@ export function CheckoutView({
   const [error, setError] = useState('');
   const [paymentFailedNotice, setPaymentFailedNotice] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
+  const [whatsappRedirected, setWhatsappRedirected] = useState(false);
 
   const summary = useMemo(
     () =>
@@ -284,7 +349,7 @@ export function CheckoutView({
     razorpayOrderId?: string | null;
     method: PaymentMethod;
     channelLabel: string;
-  }) => {
+  }): Order => {
     const shippingAddress = {
       fullName: customerName.trim(),
       phone: customerPhone.trim(),
@@ -324,9 +389,11 @@ export function CheckoutView({
 
     saveFrontendOrder(order);
     setProcessingPayment(false);
+    setWhatsappRedirected(false);
     setCompletedOrder(order);
     onOrderSuccess(order);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    return order;
   };
 
   const handlePaymentAction = async (e: React.FormEvent) => {
@@ -344,11 +411,13 @@ export function CheckoutView({
     }
 
     if (paymentMethod === 'Cash on Delivery') {
-      finalizeFrontendOrder({
+      const codOrder = finalizeFrontendOrder({
         paymentId: `COD-${Date.now().toString(36).toUpperCase()}`,
         method: 'Cash on Delivery',
         channelLabel: 'Cash on Delivery',
       });
+      redirectToWhatsAppOrder(codOrder);
+      setWhatsappRedirected(true);
       return;
     }
 
@@ -388,13 +457,18 @@ export function CheckoutView({
         },
       });
 
-      let keyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
-      if (!keyId) {
+      let keyId = '';
+      try {
         const cfg = await apiRequest<{ razorpayKeyId?: string | null }>('/api/payments/config');
         keyId = (cfg.razorpayKeyId || '').trim();
+      } catch {
+        // fallback to build-time public key
       }
       if (!keyId) {
-        throw new Error('Razorpay public key is missing. Configure VITE_RAZORPAY_KEY_ID.');
+        keyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      }
+      if (!keyId) {
+        throw new Error('Razorpay public key is missing. Configure RAZORPAY_KEY_ID / VITE_RAZORPAY_KEY_ID.');
       }
 
       const rzp = new window.Razorpay({
@@ -677,6 +751,73 @@ export function CheckoutView({
                 </span>
               </div>
             ))}
+          </div>
+
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+            <div className="flex items-start gap-3 text-xs text-emerald-950">
+              <MessageCircle className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                {completedOrder.paymentMethod === 'Cash on Delivery' ? (
+                  <>
+                    <div className="font-semibold">
+                      COD Order Details Prepared for WhatsApp (+91 8770636787)
+                    </div>
+                    <p className="text-emerald-900">
+                      {whatsappRedirected
+                        ? 'We opened WhatsApp with your formatted order ID, items, and delivery address. If it did not open automatically, click below to send your order message.'
+                        : 'Send your formatted order details to our WhatsApp desk to complete COD confirmation.'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="font-semibold">
+                      Payment Verified — Finalize Your Order via WhatsApp
+                    </div>
+                    <p className="text-emerald-900">
+                      Click <strong>Finish Order Process</strong> below to send your verified order ID,
+                      items, payment reference, and delivery details directly to our WhatsApp desk
+                      (+91 8770636787).
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {completedOrder.paymentMethod !== 'Cash on Delivery' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    redirectToWhatsAppOrder(completedOrder);
+                    setWhatsappRedirected(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Finish Order Process</span>
+                </button>
+              ) : (
+                <a
+                  href={buildOrderWhatsAppUrl(completedOrder)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-md transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Send COD Order on WhatsApp</span>
+                </a>
+              )}
+              {whatsappRedirected && completedOrder.paymentMethod !== 'Cash on Delivery' && (
+                <a
+                  href={buildOrderWhatsAppUrl(completedOrder)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-semibold text-[#15803D] underline hover:text-[#166534]"
+                >
+                  Open WhatsApp Link Directly
+                </a>
+              )}
+            </div>
           </div>
 
           <div className="p-4 bg-[#FAFAF9] border border-[#E4E4E7] rounded-md flex items-start gap-3 text-xs text-[#52525B]">

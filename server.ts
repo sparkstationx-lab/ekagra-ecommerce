@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({ override: true });
 import crypto from 'node:crypto';
 import express from 'express';
 import path from 'node:path';
