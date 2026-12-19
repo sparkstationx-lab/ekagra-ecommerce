@@ -135,6 +135,17 @@ function hydrateMissingCollections(parsed: Partial<StoreDatabase>): { db: StoreD
     mutated = true;
   }
 
+  // Upgrade legacy uncustomized seed coupons & shipping zones to match storefront rules
+  const hasLegacyCorpCoupon = db.coupons.some((c) => c.code === 'CORP25' && c.usageCount === 0);
+  if (hasLegacyCorpCoupon && !db.coupons.some((c) => c.code === 'EKAGRA50')) {
+    db.coupons = structuredClone(INITIAL_COUPONS);
+    mutated = true;
+  }
+  if (db.shippingZones.some((z) => z.id === 'zone-mp-local')) {
+    db.shippingZones = structuredClone(INITIAL_SHIPPING_ZONES);
+    mutated = true;
+  }
+
   return { db, mutated };
 }
 
@@ -181,6 +192,52 @@ export function persistDb(db: StoreDatabase): void {
 export function toPublicUser(user: StoredUser): UserProfile {
   const { passwordHash: _ignored, ...rest } = user;
   return rest;
+}
+
+export function findOrderByIdentifiers(
+  db: StoreDatabase,
+  ids: {
+    internalOrderId?: string | null;
+    orderNumber?: string | null;
+    razorpayOrderId?: string | null;
+    razorpayPaymentId?: string | null;
+  },
+): Order | undefined {
+  const internalId = (ids.internalOrderId || '').trim();
+  const orderNo = (ids.orderNumber || '').trim().toUpperCase();
+  const rzpOrderId = (ids.razorpayOrderId || '').trim();
+  const rzpPayId = (ids.razorpayPaymentId || '').trim();
+
+  return db.orders.find(
+    (o) =>
+      (internalId && o.id === internalId) ||
+      (orderNo && o.orderNumber.toUpperCase() === orderNo) ||
+      (rzpOrderId && o.razorpayOrderId === rzpOrderId) ||
+      (rzpPayId && o.razorpayPaymentId === rzpPayId),
+  );
+}
+
+export function findTransactionByIdentifiers(
+  db: StoreDatabase,
+  ids: {
+    internalOrderId?: string | null;
+    orderNumber?: string | null;
+    razorpayOrderId?: string | null;
+    razorpayPaymentId?: string | null;
+  },
+): PaymentTransaction | undefined {
+  const internalId = (ids.internalOrderId || '').trim();
+  const orderNo = (ids.orderNumber || '').trim().toUpperCase();
+  const rzpOrderId = (ids.razorpayOrderId || '').trim();
+  const rzpPayId = (ids.razorpayPaymentId || '').trim();
+
+  return db.paymentTransactions.find(
+    (t) =>
+      (rzpOrderId && t.razorpayOrderId === rzpOrderId) ||
+      (internalId && t.orderId === internalId) ||
+      (orderNo && t.orderNumber?.toUpperCase() === orderNo) ||
+      (rzpPayId && t.razorpayPaymentId === rzpPayId),
+  );
 }
 
 export function recalculateProductRating(db: StoreDatabase, productId: string): void {

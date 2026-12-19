@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Pause, Repeat, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { resolveApiUrl } from '../lib/api';
 
 // Extended serene Raga Bhupali / Vrindavan Bansuri improvisation (Hz, D4 scale)
 const BANSURI_PHRASE: { freq: number; duration: number; gap: number }[] = [
@@ -287,7 +288,7 @@ export function SacredInvocationBanner() {
   const ensureDecodedChantBuffer = async (ctx: AudioContext): Promise<AudioBuffer> => {
     if (chantBufferRef.current) return chantBufferRef.current;
 
-    const res = await fetch('/api/audio/harivansh-chant');
+    const res = await fetch(resolveApiUrl('/api/audio/harivansh-chant'));
     if (!res.ok) {
       let msg = 'Unable to load devotional voice audio right now.';
       try {

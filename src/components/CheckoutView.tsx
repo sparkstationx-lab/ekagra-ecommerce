@@ -33,7 +33,6 @@ import { INDIAN_STATES, downloadOrderInvoiceHtml, formatINR } from '../lib/forma
 import {
   FRONTEND_COUPONS,
   calculateFrontendCheckout,
-  createFrontendOrderObject,
   formatEstimatedDeliveryWindow,
   loadFrontendAddresses,
   loadFrontendCustomer,
@@ -159,6 +158,7 @@ function redirectToWhatsAppOrder(order: Order): string {
 export function CheckoutView({
   items,
   user,
+  authToken,
   onUpdateQty,
   onRemoveItem,
   onOrderSuccess,
@@ -344,12 +344,7 @@ export function CheckoutView({
     return true;
   };
 
-  const finalizeFrontendOrder = (paymentInfo: {
-    paymentId: string;
-    razorpayOrderId?: string | null;
-    method: PaymentMethod;
-    channelLabel: string;
-  }): Order => {
+  const buildCheckoutAddresses = () => {
     const shippingAddress = {
       fullName: customerName.trim(),
       phone: customerPhone.trim(),
@@ -370,23 +365,40 @@ export function CheckoutView({
           state: billingState,
           pinCode: billingPinCode.trim(),
         };
+    return { shippingAddress, billingAddress };
+  };
 
-    const order = createFrontendOrderObject({
-      items,
-      customerName,
-      customerEmail,
-      customerPhone,
-      shippingAddress,
-      billingAddress,
-      customerGstin: customerGstin.trim() || null,
-      couponCode: appliedCoupon?.code || null,
-      paymentMethod: paymentInfo.method,
-      paymentReference: paymentInfo.paymentId,
-      razorpayOrderId: paymentInfo.razorpayOrderId || null,
-      paymentChannelLabel: paymentInfo.channelLabel,
-      summary,
+  const persistServerOrder = async (options: {
+    pendingOnlinePayment?: boolean;
+    internalOrderId?: string;
+    paymentDetails?: {
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    };
+  }): Promise<Order> => {
+    const { shippingAddress, billingAddress } = buildCheckoutAddresses();
+    const res = await apiRequest<{ order: Order }>('/api/orders', {
+      method: 'POST',
+      token: authToken,
+      body: {
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        customerPhone: customerPhone.trim(),
+        shippingAddress,
+        billingAddress,
+        customerGstin: customerGstin.trim() || null,
+        shippingMethodId: summary.selectedShippingMethod?.id,
+        items,
+        couponCode: appliedCoupon?.code || null,
+        paymentMethod,
+        ...options,
+      },
     });
+    return res.order;
+  };
 
+  const completeConfirmedOrder = (order: Order): Order => {
     saveFrontendOrder(order);
     setProcessingPayment(false);
     setWhatsappRedirected(false);
@@ -411,13 +423,16 @@ export function CheckoutView({
     }
 
     if (paymentMethod === 'Cash on Delivery') {
-      const codOrder = finalizeFrontendOrder({
-        paymentId: `COD-${Date.now().toString(36).toUpperCase()}`,
-        method: 'Cash on Delivery',
-        channelLabel: 'Cash on Delivery',
-      });
-      redirectToWhatsAppOrder(codOrder);
-      setWhatsappRedirected(true);
+      setProcessingPayment(true);
+      try {
+        const codOrder = await persistServerOrder({});
+        completeConfirmedOrder(codOrder);
+        redirectToWhatsAppOrder(codOrder);
+        setWhatsappRedirected(true);
+      } catch (err) {
+        setProcessingPayment(false);
+        setError(err instanceof Error ? err.message : 'Unable to place COD order. Please retry.');
+      }
       return;
     }
 
@@ -439,17 +454,26 @@ export function CheckoutView({
         throw new Error('Unable to load Razorpay Checkout. Check your internet connection and retry.');
       }
 
+      // Persist order server-side prior to opening Razorpay Checkout so webhooks can always reconcile
+      const pendingOrder = await persistServerOrder({ pendingOnlinePayment: true });
+      const serverAmountPaise = Math.round(pendingOrder.totalAmount * 100);
+
       const orderRes = await apiRequest<{
         order_id: string;
         amount: number;
         currency: string;
       }>('/api/create-order', {
         method: 'POST',
+        token: authToken,
         body: {
-          amount: amountPaise,
+          amount: serverAmountPaise >= 100 ? serverAmountPaise : amountPaise,
           currency: 'INR',
-          receipt: `ekg_${Date.now()}`,
+          receipt: pendingOrder.orderNumber,
+          internal_order_id: pendingOrder.id,
+          order_number: pendingOrder.orderNumber,
           notes: {
+            internal_order_id: pendingOrder.id,
+            order_number: pendingOrder.orderNumber,
             customer_name: customerName.trim(),
             pin_code: pinCode.trim(),
             payment_preference: paymentMethod,
@@ -484,6 +508,8 @@ export function CheckoutView({
           contact: customerPhone.trim(),
         },
         notes: {
+          internal_order_id: pendingOrder.id,
+          order_number: pendingOrder.orderNumber,
           customer_name: customerName.trim(),
           shipping_city: city.trim(),
           pin_code: pinCode.trim(),
@@ -497,12 +523,16 @@ export function CheckoutView({
               verified: boolean;
               razorpay_order_id: string;
               razorpay_payment_id: string;
+              order?: Order | null;
             }>('/api/verify-payment', {
               method: 'POST',
+              token: authToken,
               body: {
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_signature: response.razorpay_signature,
+                internal_order_id: pendingOrder.id,
+                order_number: pendingOrder.orderNumber,
               },
             });
 
@@ -510,12 +540,19 @@ export function CheckoutView({
               throw new Error('Payment signature verification failed. Order was not marked as paid.');
             }
 
-            finalizeFrontendOrder({
-              paymentId: response.razorpay_payment_id,
-              razorpayOrderId: response.razorpay_order_id,
-              method: paymentMethod,
-              channelLabel: `Razorpay (${paymentMethod})`,
-            });
+            const confirmedOrder =
+              verifyRes.order && verifyRes.order.paymentStatus === 'Paid'
+                ? verifyRes.order
+                : await persistServerOrder({
+                    internalOrderId: pendingOrder.id,
+                    paymentDetails: {
+                      razorpayOrderId: response.razorpay_order_id,
+                      razorpayPaymentId: response.razorpay_payment_id,
+                      razorpaySignature: response.razorpay_signature,
+                    },
+                  });
+
+            completeConfirmedOrder(confirmedOrder);
           } catch (verifyErr) {
             setProcessingPayment(false);
             setPaymentFailedNotice(
@@ -544,9 +581,12 @@ export function CheckoutView({
         setPaymentFailedNotice(reason);
         void apiRequest('/api/payments/razorpay/failed', {
           method: 'POST',
+          token: authToken,
           body: {
             razorpayOrderId: failureResp?.error?.metadata?.order_id || orderRes.order_id,
             razorpayPaymentId: failureResp?.error?.metadata?.payment_id || null,
+            internalOrderId: pendingOrder.id,
+            orderNumber: pendingOrder.orderNumber,
             reason,
           },
         }).catch(() => undefined);
@@ -1583,7 +1623,9 @@ export function CheckoutView({
                     <Lock className="w-4 h-4" />
                     <span>
                       {processingPayment
-                        ? 'Opening Razorpay Checkout...'
+                        ? paymentMethod === 'Cash on Delivery'
+                          ? 'Confirming COD Order...'
+                          : 'Opening Razorpay Checkout...'
                         : paymentMethod === 'Cash on Delivery'
                           ? `Confirm COD Order · ${formatINR(summary.totalAmount)}`
                           : `Pay with Razorpay · ${formatINR(summary.totalAmount)}`}
