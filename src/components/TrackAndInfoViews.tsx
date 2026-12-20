@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Send } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { EkagraLogo } from './EkagraLogo';
 
 const FAQS = [
   {
@@ -97,6 +98,7 @@ export function InfoCenterView({ initialTab = 'faq' }: { initialTab?: string }) 
       {tab === 'contact' && (
         <div className="pt-8 grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-5 space-y-4">
+            <EkagraLogo className="h-12 w-auto" />
             <h1 className="font-serif text-3xl font-semibold text-[#18181B]">Contact Our Studio</h1>
             <p className="text-sm text-[#52525B] leading-relaxed">
               Have a question about our 2027 print editions, paper stock, or delivery timeline?

@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import type { ShowcaseEditionItem } from './ProductEditionGallery';
+import { EkagraLogo } from './EkagraLogo';
 
 const QR_IMAGE_SRC = '/assets/aistudio/Screenshot__21__da3170cb.png';
 
@@ -31,6 +32,7 @@ export function QrPaymentPage({
       </button>
 
       <div className="bg-white/95 backdrop-blur-md border border-[#E4E4E7] rounded-xl p-6 sm:p-10 shadow-xs flex flex-col items-center text-center">
+        <EkagraLogo className="h-12 sm:h-14 w-auto mb-4" />
         <h1 className="font-serif text-2xl sm:text-4xl font-semibold text-[#18181B]">
           Scan and continue to pay.
         </h1>

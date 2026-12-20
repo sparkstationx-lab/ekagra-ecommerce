@@ -2,6 +2,7 @@ import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import type { CartItem } from '../types';
 import { formatINR } from '../lib/format';
 import { CalendarVisual } from './CalendarVisual';
+import { EkagraLogo } from './EkagraLogo';
 
 interface CartDrawerProps {
   open: boolean;
@@ -35,8 +36,9 @@ export function CartDrawer({
 
       <div className="relative z-10 w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="px-6 py-5 border-b border-[#E4E4E7] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
           <div>
+            <EkagraLogo className="h-8 w-auto mb-1" />
             <h2 className="font-serif text-2xl font-semibold text-[#18181B]">Your Bag</h2>
             <p className="text-xs text-[#71717A] font-mono tabular-nums mt-0.5">
               {totalQty} item{totalQty === 1 ? '' : 's'}

@@ -13,6 +13,7 @@ import {
   Truck,
   Users,
 } from 'lucide-react';
+import { EkagraLogo } from './EkagraLogo';
 import type {
   AdminAnalytics,
   AdminCustomerSummary,
@@ -193,8 +194,9 @@ export function AdminPanel({ existingAdminToken, onStorefrontDataChanged }: Admi
     return (
       <div className="max-w-md mx-auto px-4 py-16">
         <div className="bg-white/95 backdrop-blur-md border border-[#E4E4E7] rounded-lg p-7 space-y-5 shadow-xs">
+          <EkagraLogo className="h-12 w-auto" />
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-md bg-[#18181B] text-white inline-flex items-center justify-center">
+            <div className="w-10 h-10 rounded-md bg-[#18181B] text-white inline-flex items-center justify-center shrink-0">
               <Shield className="w-5 h-5" />
             </div>
             <div>
@@ -264,12 +266,15 @@ export function AdminPanel({ existingAdminToken, onStorefrontDataChanged }: Admi
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#E4E4E7]">
-        <div>
-          <p className="text-xs font-medium text-[#1E3A8A]">Ekagra Commerce Administration</p>
-          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-            Store Admin Panel
-          </h1>
-          <p className="text-xs text-[#52525B] mt-0.5">Signed in as {adminEmail}</p>
+        <div className="flex items-center gap-4">
+          <EkagraLogo className="h-12 w-auto hidden sm:block" />
+          <div>
+            <p className="text-xs font-medium text-[#1E3A8A]">Ekagra Commerce Administration</p>
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
+              Store Admin Panel
+            </h1>
+            <p className="text-xs text-[#52525B] mt-0.5">Signed in as {adminEmail}</p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button

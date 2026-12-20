@@ -5,6 +5,7 @@ import logoPhonePe from '../../2.jpg';
 import logoPaytmUpi from '../../3.jpg';
 import logoUpiApp from '../../4.jpg';
 import logoPaytm from '../../5.jpg';
+import { EkagraLogo } from './EkagraLogo';
 
 const QR_IMAGE_SRC = '/assets/aistudio/Screenshot__21__da3170cb.png';
 
@@ -80,6 +81,7 @@ export function ProductQrCard({ compact = false, showPaymentLogos = false }: Pro
 
           {/* Info & Direct Order Details */}
           <div className="md:col-span-7 space-y-4 text-left">
+            <EkagraLogo className="h-11 sm:h-12 w-auto" />
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E3A8A]">
               <QrCode className="w-4 h-4" />
               <span>Scan to View & Order</span>
@@ -155,6 +157,7 @@ export function ProductQrCard({ compact = false, showPaymentLogos = false }: Pro
             </button>
 
             <div className="text-center mb-4">
+              <EkagraLogo className="h-10 w-auto mx-auto mb-2" />
               <p className="text-xs font-semibold text-[#1E3A8A]">Ekagra Products</p>
               <h3 className="font-serif text-2xl font-semibold text-[#18181B] mt-0.5">
                 Scan QR Code

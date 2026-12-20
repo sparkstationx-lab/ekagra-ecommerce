@@ -23,6 +23,7 @@ import { INDIAN_STATES, downloadOrderInvoiceHtml, formatDateIN, formatINR } from
 import { loadFrontendOrders, updateFrontendOrder } from '../lib/frontendStore';
 import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from '../lib/supabase';
 import { CalendarVisual } from './CalendarVisual';
+import { EkagraLogo } from './EkagraLogo';
 
 interface AccountViewProps {
   user: UserProfile | null;
@@ -618,6 +619,7 @@ export function AccountView({
           {/* Auth Card */}
           <div className="lg:col-span-7 bg-white/95 backdrop-blur-md border border-[#E4E4E7] rounded-lg p-6 sm:p-8 space-y-6">
             <div>
+              <EkagraLogo className="h-11 w-auto mb-2.5" />
               <p className="text-xs font-medium text-[#1E3A8A]">Ekagra Customer Portal</p>
               <h2 className="font-serif text-3xl font-semibold text-[#18181B] mt-1">
                 {authMode === 'login'
@@ -891,6 +893,7 @@ export function AccountView({
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
       <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#E4E4E7]">
         <div>
+          <EkagraLogo className="h-11 w-auto mb-2.5" />
           <p className="text-xs font-medium text-[#1E3A8A]">Customer Account</p>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B] mt-1">
             Welcome, {user.name}

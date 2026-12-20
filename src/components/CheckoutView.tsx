@@ -43,6 +43,7 @@ import {
   validateFrontendCoupon,
 } from '../lib/frontendStore';
 import { CalendarVisual } from './CalendarVisual';
+import { EkagraLogo } from './EkagraLogo';
 import { apiRequest } from '../lib/api';
 import { loadRazorpayCheckoutScript } from '../lib/razorpayClient';
 
@@ -636,6 +637,7 @@ export function CheckoutView({
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 lg:py-14 space-y-6">
         <div className="bg-white border border-[#E4E4E7] rounded-lg p-6 sm:p-10 space-y-8">
+          <EkagraLogo className="h-12 sm:h-14 w-auto" />
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-6 border-b border-[#E4E4E7]">
             <div className="flex items-start gap-4">
               <CheckCircle2 className="w-9 h-9 text-emerald-700 shrink-0 mt-0.5" />
@@ -937,6 +939,7 @@ export function CheckoutView({
       {/* Checkout Heading & Step-by-Step Progress Bar */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-[#E4E4E7] mb-8">
         <div>
+          <EkagraLogo className="h-11 sm:h-12 w-auto mb-2.5" />
           <p className="text-xs font-medium text-[#1E3A8A] mb-1">
             Ekagra Online Checkout · Step {currentStepIdx + 1} of 3
           </p>

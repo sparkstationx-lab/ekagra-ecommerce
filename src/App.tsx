@@ -28,6 +28,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { CheckoutView } from './components/CheckoutView';
 import { AccountView } from './components/AccountView';
 import { AdminPanel } from './components/AdminPanel';
+import { EkagraLogo } from './components/EkagraLogo';
 import { InfoCenterView } from './components/TrackAndInfoViews';
 import { Footer } from './components/Footer';
 import { ThemeBackground } from './components/ThemeBackground';
@@ -458,7 +459,8 @@ export default function App() {
 
         <main className="flex-1">
           {loadingCatalog ? (
-            <div className="max-w-[1320px] mx-auto px-6 py-24 text-center">
+            <div className="max-w-[1320px] mx-auto px-6 py-24 text-center space-y-3">
+              <EkagraLogo className="h-16 w-auto mx-auto" />
               <div className="font-serif text-2xl text-[#18181B]">Preparing the Ekagra Press...</div>
             </div>
           ) : (

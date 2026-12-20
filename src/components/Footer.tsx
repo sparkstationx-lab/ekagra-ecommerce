@@ -1,6 +1,7 @@
 import { Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import type { Category } from '../types';
 import type { ActivePage } from './Header';
+import { EkagraLogo } from './EkagraLogo';
 
 interface FooterProps {
   categories: Category[];
@@ -14,7 +15,7 @@ export function Footer({ categories, onNavigate }: FooterProps) {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10">
           {/* Brand & Address */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="font-serif text-2xl font-semibold text-[#18181B]">Ekagra</div>
+            <EkagraLogo className="h-14 sm:h-16 w-auto" />
             <p className="text-sm leading-relaxed max-w-sm">
               Independent Indian calendar publishing house crafting archival custom print editions
               in Gwalior.

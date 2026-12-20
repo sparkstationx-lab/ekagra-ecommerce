@@ -12,6 +12,7 @@ import { apiRequest } from '../lib/api';
 import { ProductEditionGallery, type ShowcaseEditionItem } from './ProductEditionGallery';
 import { SacredInvocationBanner } from './SacredInvocationBanner';
 import type { ActivePage } from './Header';
+import { EkagraLogo } from './EkagraLogo';
 
 interface HomeViewProps {
   categories: Category[];
@@ -304,7 +305,8 @@ export function HomeView({
             {/* Left: Studio & Direct Assistance */}
             <div className="lg:col-span-6 space-y-5">
               <div>
-                <p className="text-xs text-zinc-400 mb-2">Gwalior Studio · Direct Desk</p>
+                <EkagraLogo variant="on-dark" className="h-11 sm:h-12 w-auto" />
+                <p className="text-xs text-zinc-400 mt-4 mb-2">Gwalior Studio · Direct Desk</p>
                 <h2 className="font-serif text-3xl font-semibold text-white">
                   Visit, Call, or Message Ekagra Directly
                 </h2>

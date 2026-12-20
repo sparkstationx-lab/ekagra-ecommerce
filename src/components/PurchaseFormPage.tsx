@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, MessageCircle, Minus, Plus } from 'lucide-react';
 import type { ShowcaseEditionItem } from './ProductEditionGallery';
+import { EkagraLogo } from './EkagraLogo';
 
 const WHATSAPP_NUMBER = '918770636787';
 
@@ -88,6 +89,7 @@ export function PurchaseFormPage({ edition, quantity, onBack }: PurchaseFormPage
 
       <div className="bg-white/95 backdrop-blur-md border border-[#E4E4E7] rounded-xl p-6 sm:p-10 shadow-xs">
         <div className="pb-6 border-b border-[#E4E4E7]">
+          <EkagraLogo className="h-11 w-auto mb-3" />
           <p className="text-xs font-semibold text-[#1E3A8A] mb-1.5">Order Details</p>
           <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#18181B]">
             Delivery &amp; Contact Information

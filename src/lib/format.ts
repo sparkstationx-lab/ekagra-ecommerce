@@ -85,6 +85,8 @@ export function updateSeoForPage(title: string, description: string, product?: P
       '@context': 'https://schema.org',
       '@type': 'Store',
       name: 'Ekagra',
+      logo: '/assets/ekagra-logo.jpg',
+      image: '/assets/ekagra-logo.jpg',
       description,
       currenciesAccepted: 'INR',
       priceRange: '₹199',
@@ -131,6 +133,7 @@ export function downloadOrderInvoiceHtml(order: Order): void {
           <div style="display:flex;justify-content:space-between;padding:4px 0;color:#52525b;"><span>IGST (${(order.gstRate ?? 12).toFixed(1)}%)</span><span>${formatINR(order.igstAmount ?? order.gstAmount)}</span></div>
         `;
 
+  const logoSrc = `${typeof window !== 'undefined' ? window.location.origin : ''}/assets/ekagra-logo.jpg`;
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -140,7 +143,7 @@ export function downloadOrderInvoiceHtml(order: Order): void {
 <body style="font-family:system-ui,-apple-system,sans-serif;color:#18181b;max-width:780px;margin:32px auto;padding:24px;border:1px solid #e4e4e7;">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #18181b;padding-bottom:16px;margin-bottom:20px;">
     <div>
-      <h1 style="margin:0;font-family:Georgia,serif;font-size:28px;letter-spacing:0.04em;">EKAGRA</h1>
+      <img src="${escapeHtml(logoSrc)}" alt="Ekagra" style="height:56px;width:auto;max-width:200px;object-fit:contain;display:block;margin-bottom:6px;" />
       <p style="margin:4px 0 0;font-size:12px;color:#52525b;">SIKANDAR KAMPOO, INDUSTRIAL AREA NEAR SAI VIHAR COLONY, GWALIOR, MADHYA PRADESH</p>
       <p style="margin:2px 0 0;font-size:12px;color:#52525b;">Phone: +91 8770636787 · ekagra530@gmail.com</p>
     </div>

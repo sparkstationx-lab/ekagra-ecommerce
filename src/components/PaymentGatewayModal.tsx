@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { PaymentMethod } from '../types';
 import { formatINR } from '../lib/format';
+import { EkagraLogo } from './EkagraLogo';
 
 interface PaymentGatewayModalProps {
   open: boolean;
@@ -214,8 +215,8 @@ export function PaymentGatewayModal({
               <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="truncate">Ekagra Secure Checkout Gateway</span>
             </div>
-            <div className="flex items-baseline gap-2.5 mt-1">
-              <span className="font-serif text-xl font-semibold tracking-tight">Ekagra</span>
+            <div className="flex items-center gap-3 mt-1.5">
+              <EkagraLogo variant="on-dark" className="h-8 w-auto" />
               <span className="font-mono text-base font-bold text-amber-300 tabular-nums">
                 {formatINR(amount)}
               </span>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Pause, Repeat, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { resolveApiUrl } from '../lib/api';
+import { EkagraLogo } from './EkagraLogo';
 
 // Extended serene Raga Bhupali / Vrindavan Bansuri improvisation (Hz, D4 scale)
 const BANSURI_PHRASE: { freq: number; duration: number; gap: number }[] = [
@@ -450,6 +451,7 @@ export function SacredInvocationBanner() {
 
         <div className="relative w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-12 py-12 sm:py-24 lg:py-28 text-center">
           <div className="w-full mx-auto flex flex-col items-center">
+            <EkagraLogo className="h-14 sm:h-20 w-auto mb-3 sm:mb-4 drop-shadow-[0_2px_10px_rgba(255,244,226,0.9)]" />
             <p className="text-[11px] sm:text-sm font-semibold tracking-[0.2em] sm:tracking-[0.22em] text-[#8C5A1B] mb-3 sm:mb-5 drop-shadow-[0_0_10px_rgba(255,244,226,1)]">
               मंगलाचरण · श्री वृन्दावन धाम
             </p>

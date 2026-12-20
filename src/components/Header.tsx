@@ -1,5 +1,6 @@
 import { Shield, ShoppingBag, User } from 'lucide-react';
 import type { UserProfile } from '../types';
+import { EkagraLogo } from './EkagraLogo';
 
 export type ActivePage =
   | 'home'
@@ -34,30 +35,15 @@ export function Header({
 
   return (
     <div className="sticky top-0 z-40 bg-[#FFFDF8]/90 backdrop-blur-md border-b border-[#E4E4E7]/80 no-print">
-      <header className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
+      <header className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-2 sm:gap-8">
+        {/* Zone 1: Uploaded Ekagra Brand Logo */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2 sm:gap-2.5 text-[#18181B] whitespace-nowrap shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] rounded min-h-[40px]"
+          aria-label="Ekagra Home"
+          className="flex items-center shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] rounded min-h-[40px] py-1"
         >
-          <svg
-            viewBox="0 0 28 28"
-            className="w-5 h-5 sm:w-6 sm:h-6 text-[#1E3A8A] shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            aria-hidden="true"
-          >
-            <rect x="3" y="5" width="22" height="20" rx="1.5" />
-            <line x1="3" y1="11" x2="25" y2="11" />
-            <line x1="9" y1="2.5" x2="9" y2="7" />
-            <line x1="19" y1="2.5" x2="19" y2="7" />
-            <rect x="8.5" y="15" width="4" height="4" fill="currentColor" stroke="none" />
-          </svg>
-          <span className="font-serif text-xl sm:text-2xl font-semibold tracking-tight leading-none">
-            Ekagra
-          </span>
+          <EkagraLogo className="h-10 sm:h-12 w-auto max-w-[132px] sm:max-w-[168px]" />
         </button>
 
         {/* Zone 2: Visible single-line navigation links */}
