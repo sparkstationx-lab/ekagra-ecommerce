@@ -7,6 +7,6 @@
       "source": "/api/(.*)",
       "destination": "https://ais-pre-7nqbe22xjpvoh5sy6xatmb-464268239217.asia-east1.run.app/api/$1"
     },
-    { "source": "/((?!assets|src/assets|uploads|api).*)", "destination": "/index.html" }
+    { "source": "/((?!assets|uploads|api).*)", "destination": "/index.html" }
   ]
 }

@@ -41,9 +41,9 @@ export interface PasswordResetRecord {
 }
 
 export interface WebhookEventRecord {
-  eventId: string;
-  provider: string;
-  eventType: string;
+  id: string;
+  event: string;
+  entityId: string;
   processedAt: string;
 }
 
@@ -135,17 +135,6 @@ function hydrateMissingCollections(parsed: Partial<StoreDatabase>): { db: StoreD
     mutated = true;
   }
 
-  // Upgrade legacy uncustomized seed coupons & shipping zones to match storefront rules
-  const hasLegacyCorpCoupon = db.coupons.some((c) => c.code === 'CORP25' && c.usageCount === 0);
-  if (hasLegacyCorpCoupon && !db.coupons.some((c) => c.code === 'EKAGRA50')) {
-    db.coupons = structuredClone(INITIAL_COUPONS);
-    mutated = true;
-  }
-  if (db.shippingZones.some((z) => z.id === 'zone-mp-local')) {
-    db.shippingZones = structuredClone(INITIAL_SHIPPING_ZONES);
-    mutated = true;
-  }
-
   return { db, mutated };
 }
 
@@ -199,21 +188,21 @@ export function findOrderByIdentifiers(
   ids: {
     internalOrderId?: string | null;
     orderNumber?: string | null;
-    razorpayOrderId?: string | null;
-    razorpayPaymentId?: string | null;
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
   },
 ): Order | undefined {
   const internalId = (ids.internalOrderId || '').trim();
   const orderNo = (ids.orderNumber || '').trim().toUpperCase();
-  const rzpOrderId = (ids.razorpayOrderId || '').trim();
-  const rzpPayId = (ids.razorpayPaymentId || '').trim();
+  const gwOrderId = (ids.gatewayOrderId || '').trim();
+  const gwPayId = (ids.gatewayPaymentId || '').trim();
 
   return db.orders.find(
     (o) =>
       (internalId && o.id === internalId) ||
       (orderNo && o.orderNumber.toUpperCase() === orderNo) ||
-      (rzpOrderId && o.razorpayOrderId === rzpOrderId) ||
-      (rzpPayId && o.razorpayPaymentId === rzpPayId),
+      (gwOrderId && o.gatewayOrderId === gwOrderId) ||
+      (gwPayId && o.gatewayPaymentId === gwPayId),
   );
 }
 
@@ -222,21 +211,21 @@ export function findTransactionByIdentifiers(
   ids: {
     internalOrderId?: string | null;
     orderNumber?: string | null;
-    razorpayOrderId?: string | null;
-    razorpayPaymentId?: string | null;
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
   },
 ): PaymentTransaction | undefined {
   const internalId = (ids.internalOrderId || '').trim();
   const orderNo = (ids.orderNumber || '').trim().toUpperCase();
-  const rzpOrderId = (ids.razorpayOrderId || '').trim();
-  const rzpPayId = (ids.razorpayPaymentId || '').trim();
+  const gwOrderId = (ids.gatewayOrderId || '').trim();
+  const gwPayId = (ids.gatewayPaymentId || '').trim();
 
   return db.paymentTransactions.find(
     (t) =>
-      (rzpOrderId && t.razorpayOrderId === rzpOrderId) ||
+      (gwOrderId && t.gatewayOrderId === gwOrderId) ||
       (internalId && t.orderId === internalId) ||
       (orderNo && t.orderNumber?.toUpperCase() === orderNo) ||
-      (rzpPayId && t.razorpayPaymentId === rzpPayId),
+      (gwPayId && t.gatewayPaymentId === gwPayId),
   );
 }
 
@@ -296,7 +285,7 @@ export function resolveShippingZone(
   const cleanPin = String(pinCode || '').trim();
   const cleanState = String(state || '').trim().toLowerCase();
 
-  if (cleanPin.length >= 3) {
+  if (cleanPin.length >= 2) {
     const byPin = activeZones.find((z) =>
       z.pinPrefixes.some((prefix) => prefix && cleanPin.startsWith(prefix.trim())),
     );
@@ -441,7 +430,7 @@ export function validateCouponForSubtotal(
 
 export function calculateOrderTotals(
   db: StoreDatabase,
-  items: { productId: string; quantity: number; customSize?: string; customPaper?: string }[],
+  items: { productId: string; quantity: number }[],
   couponCode: string | null | undefined,
   paymentMethod: string,
   options?: {
@@ -456,32 +445,21 @@ export function calculateOrderTotals(
 
   for (const item of items) {
     const qty = Math.max(1, Math.min(100, Math.floor(Number(item.quantity) || 1)));
-    if (item.productId === 'custom-studio-calendar') {
-      let base = 999;
-      if (item.customSize?.includes('A3')) base = 1249;
-      else if (item.customSize?.includes('Desktop')) base = 849;
-      else if (item.customSize?.includes('Square')) base = 1149;
-      if (item.customPaper?.includes('350 GSM')) base += 150;
-      const lineTotal = base * qty;
-      subtotal += lineTotal;
-      weightedGstNumerator += lineTotal * db.gstSettings.defaultGstRate;
-    } else {
-      const product = db.products.find((p) => p.id === item.productId || p.slug === item.productId);
-      if (!product) {
-        throw new Error(`Product not found: ${item.productId}`);
-      }
-      if (options?.validateStock && product.stock < qty) {
-        throw new Error(
-          product.stock === 0
-            ? `"${product.name}" is currently out of stock.`
-            : `Only ${product.stock} unit(s) left in stock for "${product.name}".`,
-        );
-      }
-      const lineTotal = product.price * qty;
-      subtotal += lineTotal;
-      const rate = typeof product.gstRate === 'number' ? product.gstRate : db.gstSettings.defaultGstRate;
-      weightedGstNumerator += lineTotal * rate;
+    const product = db.products.find((p) => p.id === item.productId || p.slug === item.productId);
+    if (!product) {
+      throw new Error(`Product not found: ${item.productId}`);
     }
+    if (options?.validateStock && product.stock < qty) {
+      throw new Error(
+        product.stock === 0
+          ? `"${product.name}" is currently out of stock.`
+          : `Only ${product.stock} unit(s) left in stock for "${product.name}".`,
+      );
+    }
+    const lineTotal = product.price * qty;
+    subtotal += lineTotal;
+    const rate = typeof product.gstRate === 'number' ? product.gstRate : db.gstSettings.defaultGstRate;
+    weightedGstNumerator += lineTotal * rate;
   }
 
   let discount = 0;

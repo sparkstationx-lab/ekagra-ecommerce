@@ -152,31 +152,6 @@ export interface GstBreakdown {
   pricesIncludeGst: boolean;
 }
 
-export interface ImportantDate {
-  id: string;
-  month: number; // 0-11
-  day: number; // 1-31
-  label: string;
-  color: string;
-}
-
-export type CustomTemplateId = 'editorial' | 'classic' | 'executive' | 'heritage';
-
-export interface CustomCalendarConfig {
-  title: string;
-  subtitle: string;
-  template: CustomTemplateId;
-  size: string;
-  paperQuality: string;
-  accentColor: string;
-  fontFamily: 'serif' | 'sans' | 'mono';
-  year: number;
-  coverPhotoDataUrl?: string;
-  monthPhotos: Record<number, string>;
-  logoDataUrl?: string;
-  importantDates: ImportantDate[];
-}
-
 export interface CartItem {
   id: string;
   productId: string;
@@ -189,7 +164,6 @@ export interface CartItem {
   selectedSize: string;
   selectedPaper: string;
   selectedDesign: string;
-  customConfig?: CustomCalendarConfig | null;
 }
 
 export interface Address {
@@ -269,9 +243,9 @@ export interface PaymentTransaction {
   id: string;
   orderId: string | null;
   orderNumber: string | null;
-  razorpayOrderId: string;
-  razorpayPaymentId: string | null;
-  razorpaySignature?: string | null;
+  gatewayOrderId: string;
+  gatewayPaymentId: string | null;
+  gatewaySignature?: string | null;
   amount: number;
   currency: string;
   status: 'created' | 'authorized' | 'captured' | 'failed' | 'refunded' | 'partially_refunded';
@@ -322,13 +296,15 @@ export interface Order {
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   paymentReference: string;
-  razorpayOrderId?: string | null;
-  razorpayPaymentId?: string | null;
+  gatewayOrderId?: string | null;
+  gatewayPaymentId?: string | null;
   status: OrderStatus;
   trackingNumber: string;
   estimatedDelivery: string;
   refundAmount?: number;
   refundStatus?: 'None' | 'Partial' | 'Full';
+  stockDeducted?: boolean;
+  couponCounted?: boolean;
   notes?: OrderNote[];
   timeline: OrderTimelineEntry[];
   emailConfirmationSent: boolean;

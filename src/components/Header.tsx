@@ -6,7 +6,6 @@ export type ActivePage =
   | 'home'
   | 'products'
   | 'edition'
-  | 'qr'
   | 'pay-qr'
   | 'purchase-form'
   | 'catalog'
@@ -75,17 +74,6 @@ export function Header({
             }`}
           >
             Product
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('qr')}
-            className={`whitespace-nowrap shrink-0 py-1.5 transition-colors border-b min-h-[40px] inline-flex items-center ${
-              activePage === 'qr'
-                ? 'text-[#18181B] border-[#18181B] font-semibold'
-                : 'border-transparent hover:text-[#18181B]'
-            }`}
-          >
-            Scan QR
           </button>
           <button
             type="button"

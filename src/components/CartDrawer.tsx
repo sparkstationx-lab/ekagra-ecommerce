@@ -1,5 +1,5 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
-import type { CartItem } from '../types';
+import type { CartItem, ShippingZone } from '../types';
 import { formatINR } from '../lib/format';
 import { CalendarVisual } from './CalendarVisual';
 import { EkagraLogo } from './EkagraLogo';
@@ -7,6 +7,7 @@ import { EkagraLogo } from './EkagraLogo';
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
+  shippingZones?: ShippingZone[];
   onClose: () => void;
   onUpdateQty: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -17,6 +18,7 @@ interface CartDrawerProps {
 export function CartDrawer({
   open,
   items,
+  shippingZones,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -25,10 +27,18 @@ export function CartDrawer({
 }: CartDrawerProps) {
   if (!open) return null;
 
+  const primaryZone = shippingZones?.find((z) => z.active) || shippingZones?.[0];
+  const primaryMethod = primaryZone?.methods?.find((m) => m.active) || primaryZone?.methods?.[0];
+  const freeThreshold =
+    typeof primaryMethod?.freeShippingMinOrder === 'number' && primaryMethod.freeShippingMinOrder > 0
+      ? primaryMethod.freeShippingMinOrder
+      : 499;
+  const baseShippingRate = typeof primaryMethod?.rate === 'number' ? primaryMethod.rate : 49;
+
   const subtotal = items.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0);
   const totalQty = items.reduce((acc, i) => acc + i.quantity, 0);
-  const freeShippingRemaining = Math.max(0, 499 - subtotal);
-  const shippingFee = subtotal === 0 || subtotal >= 499 ? 0 : 49;
+  const freeShippingRemaining = Math.max(0, freeThreshold - subtotal);
+  const shippingFee = subtotal === 0 || subtotal >= freeThreshold ? 0 : baseShippingRate;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end no-print" role="dialog" aria-modal="true" aria-label="Shopping Bag">
@@ -69,7 +79,7 @@ export function CartDrawer({
                 <div className="mt-2 h-1.5 w-full bg-[#E4E4E7] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-[#1E3A8A] transition-all"
-                    style={{ width: `${Math.min(100, (subtotal / 499) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (subtotal / freeThreshold) * 100)}%` }}
                   />
                 </div>
               </div>

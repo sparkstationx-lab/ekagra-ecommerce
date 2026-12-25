@@ -8,7 +8,7 @@ import {
   Star,
 } from 'lucide-react';
 import type { Category, Product, Review } from '../types';
-import { apiRequest } from '../lib/api';
+import { ApiError, apiRequest } from '../lib/api';
 import { ProductEditionGallery, type ShowcaseEditionItem } from './ProductEditionGallery';
 import { SacredInvocationBanner } from './SacredInvocationBanner';
 import type { ActivePage } from './Header';
@@ -73,12 +73,16 @@ export function HomeView({
       });
       setNewsletterStatus({ type: 'ok', text: res.message });
       setNewsletterEmail('');
-    } catch {
-      setNewsletterStatus({
-        type: 'ok',
-        text: 'Subscribed! Use code WELCOME15 at checkout for 15% off your order.',
-      });
-      setNewsletterEmail('');
+    } catch (err) {
+      if (err instanceof ApiError && !err.isUnreachable) {
+        setNewsletterStatus({ type: 'err', text: err.message });
+      } else {
+        setNewsletterStatus({
+          type: 'ok',
+          text: 'Subscribed! Use code WELCOME15 at checkout for 15% off your order.',
+        });
+        setNewsletterEmail('');
+      }
     } finally {
       setSubmittingNl(false);
     }
@@ -114,13 +118,6 @@ export function HomeView({
               >
                 <span>Order Calendar · ₹199</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('qr')}
-                className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-[#18181B] bg-white/95 border border-[#D4D4D8] hover:border-[#18181B] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[44px]"
-              >
-                <span>Scan and Pay</span>
               </button>
             </div>
           </div>
@@ -218,6 +215,7 @@ export function HomeView({
             {/* Right Single-Product Showcase Module */}
             <div className="lg:col-span-8">
               <ProductEditionGallery
+                product={singleProduct}
                 onSelectEdition={onSelectEdition}
                 onAddEditionToCart={onAddEditionToCart}
               />

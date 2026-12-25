@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
-import type { CartItem, Category, Order, Product, Review, UserProfile } from './types';
+import type { CartItem, Category, Coupon, GstSettings, Order, Product, Review, ShippingZone, UserProfile } from './types';
 import { apiRequest } from './lib/api';
+import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from './lib/supabase';
 import { updateSeoForPage } from './lib/format';
 import {
   FRONTEND_CATEGORIES,
+  FRONTEND_COUPONS,
   FRONTEND_PRODUCTS,
   FRONTEND_REVIEWS,
+  FRONTEND_SHIPPING_ZONES,
 } from './lib/frontendStore';
-import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from './lib/supabase';
 import { Header, type ActivePage } from './components/Header';
 import { HomeView } from './components/HomeView';
 import { ProductsView } from './components/ProductsView';
@@ -19,7 +21,6 @@ import {
   PRODUCT_SHOWCASE_EDITIONS,
   type ShowcaseEditionItem,
 } from './components/ProductEditionGallery';
-import { QrCatalogPage } from './components/QrCatalogPage';
 import { QrPaymentPage } from './components/QrPaymentPage';
 import { PurchaseFormPage } from './components/PurchaseFormPage';
 import { CatalogView } from './components/CatalogView';
@@ -55,7 +56,6 @@ function resolveInitialRoute(): { page: ActivePage; edition: ShowcaseEditionItem
     }
     if (
       pageParam === 'products' ||
-      pageParam === 'qr' ||
       pageParam === 'info' ||
       pageParam === 'catalog' ||
       pageParam === 'checkout' ||
@@ -78,6 +78,9 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>(FRONTEND_CATEGORIES);
   const [products, setProducts] = useState<Product[]>(FRONTEND_PRODUCTS);
   const [reviews, setReviews] = useState<Review[]>(FRONTEND_REVIEWS);
+  const [coupons, setCoupons] = useState<Coupon[]>(FRONTEND_COUPONS);
+  const [shippingZones, setShippingZones] = useState<ShippingZone[]>(FRONTEND_SHIPPING_ZONES);
+  const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(FRONTEND_PRODUCTS[0]);
   const [selectedEdition, setSelectedEdition] = useState<ShowcaseEditionItem | null>(
     initialRoute.edition ?? PRODUCT_SHOWCASE_EDITIONS[0],
@@ -89,12 +92,16 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
 
+  const REMOVED_LEGACY_IDS = new Set(['cover-2027', 'feb-2027', 'mar-2027', 'apr-2027', 'aug-2027']);
+
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
       if (!saved) return [];
       const parsed = JSON.parse(saved) as CartItem[];
-      return Array.isArray(parsed) ? parsed.filter((it) => it.productId === 'jan-2027') : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((it) => it && typeof it.productId === 'string' && !REMOVED_LEGACY_IDS.has(it.productId))
+        : [];
     } catch {
       return [];
     }
@@ -106,7 +113,9 @@ export default function App() {
       const saved = localStorage.getItem(WISHLIST_STORAGE_KEY);
       if (!saved) return [];
       const parsed = JSON.parse(saved) as string[];
-      return Array.isArray(parsed) ? parsed.filter((id) => id === 'jan-2027') : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((id) => typeof id === 'string' && !REMOVED_LEGACY_IDS.has(id))
+        : [];
     } catch {
       return [];
     }
@@ -122,10 +131,39 @@ export default function App() {
   }, []);
 
   const fetchStoreData = useCallback(async () => {
-    setCategories(FRONTEND_CATEGORIES);
-    setProducts(FRONTEND_PRODUCTS);
-    setReviews(FRONTEND_REVIEWS);
-    setLoadingCatalog(false);
+    try {
+      const [catRes, prodRes, revRes, cfgRes] = await Promise.all([
+        apiRequest<{ categories: Category[] }>('/api/categories'),
+        apiRequest<{ products: Product[] }>('/api/products'),
+        apiRequest<{ reviews: Review[] }>('/api/reviews'),
+        apiRequest<{ coupons: Coupon[]; shippingZones: ShippingZone[]; gstSettings: GstSettings }>('/api/store/config'),
+      ]);
+      if (Array.isArray(catRes.categories) && catRes.categories.length > 0) {
+        setCategories(catRes.categories);
+      }
+      if (Array.isArray(prodRes.products) && prodRes.products.length > 0) {
+        setProducts(prodRes.products);
+        setSelectedProduct((prev) =>
+          (prev && prodRes.products.find((p) => p.id === prev.id)) || prodRes.products[0],
+        );
+      }
+      if (Array.isArray(revRes.reviews)) {
+        setReviews(revRes.reviews);
+      }
+      if (Array.isArray(cfgRes.coupons)) {
+        setCoupons(cfgRes.coupons);
+      }
+      if (Array.isArray(cfgRes.shippingZones) && cfgRes.shippingZones.length > 0) {
+        setShippingZones(cfgRes.shippingZones);
+      }
+      if (cfgRes.gstSettings) {
+        setGstSettings(cfgRes.gstSettings);
+      }
+    } catch {
+      // Keep local fallback catalog & config when backend is unreachable
+    } finally {
+      setLoadingCatalog(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -141,7 +179,7 @@ export default function App() {
       apiRequest('/api/account/cart', {
         method: 'PUT',
         token: authToken,
-        body: JSON.stringify({ items: cart }),
+        body: { items: cart },
       }).catch(() => {});
     }
   }, [cart, authToken]);
@@ -180,10 +218,6 @@ export default function App() {
       edition: [
         'जनवरी 2027 · Radha Naam Edition — Ekagra',
         'Archival 14-page 2027 devotional calendar edition printed in Gwalior.',
-      ],
-      qr: [
-        'Scan Order QR Code — Ekagra',
-        'Scan the Ekagra QR code for January 2027 Radha Naam calendar pricing and direct ordering.',
       ],
       'pay-qr': [
         'Scan and Continue to Pay — Ekagra',
@@ -256,14 +290,12 @@ export default function App() {
     showToast(`Welcome back, ${loggedInUser.name}!`);
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
+    if (isSupabaseBrowserConfigured) {
+      void getSupabaseBrowserClient()?.auth.signOut().catch(() => {});
+    }
     setAuthToken(null);
     setUser(null);
-    if (isSupabaseBrowserConfigured) {
-      try {
-        await getSupabaseBrowserClient()?.auth.signOut();
-      } catch {}
-    }
     showToast('Signed out cleanly.');
   };
 
@@ -304,8 +336,7 @@ export default function App() {
           it.productId === newItem.productId &&
           it.selectedSize === newItem.selectedSize &&
           it.selectedPaper === newItem.selectedPaper &&
-          it.selectedDesign === newItem.selectedDesign &&
-          !newItem.customConfig,
+          it.selectedDesign === newItem.selectedDesign,
       );
       if (existing) {
         return prev.map((it) =>
@@ -419,7 +450,7 @@ export default function App() {
       apiRequest<{ wishlist: string[] }>('/api/account/wishlist/toggle', {
         method: 'POST',
         token: authToken,
-        body: JSON.stringify({ productId }),
+        body: { productId },
       }).catch(() => {});
     }
     showToast(exists ? 'Removed from wishlist.' : 'Saved to your wishlist.');
@@ -496,6 +527,7 @@ export default function App() {
               {page === 'edition' && selectedEdition && (
                 <EditionDetailView
                   edition={selectedEdition}
+                  product={products.find((p) => p.id === selectedEdition.id) || products[0]}
                   onBack={() => handleNavigate('products')}
                   onSelectEdition={handleSelectEdition}
                   onScanAndPay={handleScanAndPay}
@@ -526,8 +558,6 @@ export default function App() {
                   }
                 />
               )}
-
-              {page === 'qr' && <QrCatalogPage onNavigate={handleNavigate} />}
 
               {page === 'catalog' && (
                 <CatalogView
@@ -567,6 +597,9 @@ export default function App() {
                   items={cart}
                   user={user}
                   authToken={authToken}
+                  coupons={coupons}
+                  shippingZones={shippingZones}
+                  gstSettings={gstSettings}
                   onOrderSuccess={handleOrderSuccess}
                   onBackToShop={() => handleNavigate('products')}
                   onUpdateQty={handleUpdateQty}
@@ -611,6 +644,7 @@ export default function App() {
       <CartDrawer
         open={cartOpen}
         items={cart}
+        shippingZones={shippingZones}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveCartItem}

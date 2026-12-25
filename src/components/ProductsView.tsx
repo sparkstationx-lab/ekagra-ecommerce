@@ -69,11 +69,15 @@ export function ProductsView({
             <div className="pt-3 border-t border-[#F4F4F5] space-y-2.5 text-xs">
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>Price</span>
-                <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">₹199</span>
+                <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
+                  ₹{singleProduct?.price ?? 199}
+                </span>
               </div>
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>SKU</span>
-                <span className="font-mono font-semibold text-[#18181B]">EKG-2027-002</span>
+                <span className="font-mono font-semibold text-[#18181B]">
+                  {singleProduct?.sku || 'EKG-2027-002'}
+                </span>
               </div>
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>Size</span>
@@ -81,15 +85,25 @@ export function ProductsView({
               </div>
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>Pages</span>
-                <span className="font-semibold text-[#18181B]">14 (Front &amp; Back)</span>
+                <span className="font-semibold text-[#18181B]">
+                  {singleProduct?.pageCount ?? 14} (Front &amp; Back)
+                </span>
               </div>
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>Delivery</span>
-                <span className="font-mono font-semibold text-[#18181B]">5–10 Days</span>
+                <span className="font-mono font-semibold text-[#18181B]">
+                  {singleProduct?.deliveryDaysMin ?? 5}–{singleProduct?.deliveryDaysMax ?? 10} Days
+                </span>
               </div>
               <div className="flex items-center justify-between text-[#52525B]">
                 <span>Availability</span>
-                <span className="font-semibold text-emerald-700">In Stock</span>
+                <span
+                  className={`font-semibold ${
+                    (singleProduct?.stock ?? 1) > 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {(singleProduct?.stock ?? 1) > 0 ? 'In Stock' : 'Out of Stock'}
+                </span>
               </div>
             </div>
           </div>
@@ -97,6 +111,7 @@ export function ProductsView({
 
         <section className="lg:col-span-9" aria-label="Featured Product">
           <ProductEditionGallery
+            product={singleProduct}
             onSelectEdition={onSelectEdition}
             onAddEditionToCart={onAddEditionToCart}
           />

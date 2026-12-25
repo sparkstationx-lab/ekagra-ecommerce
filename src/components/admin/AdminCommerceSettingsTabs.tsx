@@ -78,17 +78,27 @@ export function AdminCouponsTab({
   };
 
   const toggleActive = async (c: Coupon) => {
-    await apiRequest(`/api/admin/coupons/${c.id}`, {
-      method: 'PUT',
-      token,
-      body: { active: !c.active },
-    });
-    await onRefresh();
+    setError('');
+    try {
+      await apiRequest(`/api/admin/coupons/${c.id}`, {
+        method: 'PUT',
+        token,
+        body: { active: !c.active },
+      });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update coupon.');
+    }
   };
 
   const deleteCoupon = async (id: string) => {
-    await apiRequest(`/api/admin/coupons/${id}`, { method: 'DELETE', token });
-    await onRefresh();
+    setError('');
+    try {
+      await apiRequest(`/api/admin/coupons/${id}`, { method: 'DELETE', token });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete coupon.');
+    }
   };
 
   return (
@@ -311,16 +321,26 @@ export function AdminShippingTab({
     }
   };
 
-  const handleUpdateMethodRate = async (zone: ShippingZone, method: ShippingMethod, nextRate: number, nextFreeMin: number | null) => {
-    const updatedMethods = zone.methods.map((m) =>
-      m.id === method.id ? { ...m, rate: nextRate, freeShippingMinOrder: nextFreeMin } : m,
-    );
-    await apiRequest(`/api/admin/shipping-zones/${zone.id}`, {
-      method: 'PUT',
-      token,
-      body: { methods: updatedMethods },
-    });
-    await onRefresh();
+  const handleUpdateMethodRate = async (
+    zone: ShippingZone,
+    method: ShippingMethod,
+    nextRate: number,
+    nextFreeMin: number | null,
+  ) => {
+    setError('');
+    try {
+      const updatedMethods = zone.methods.map((m) =>
+        m.id === method.id ? { ...m, rate: nextRate, freeShippingMinOrder: nextFreeMin } : m,
+      );
+      await apiRequest(`/api/admin/shipping-zones/${zone.id}`, {
+        method: 'PUT',
+        token,
+        body: { methods: updatedMethods },
+      });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update shipping rate.');
+    }
   };
 
   const handleDeleteZone = async (id: string) => {
@@ -529,19 +549,25 @@ export function AdminGstTab({
 }) {
   const [form, setForm] = useState<GstSettings>(gstSettings);
   const [savedMsg, setSavedMsg] = useState('');
+  const [gstError, setGstError] = useState('');
   const [simAmount, setSimAmount] = useState('1000');
   const [simDestState, setSimDestState] = useState(gstSettings.storeState);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavedMsg('');
-    await apiRequest('/api/admin/gst-settings', {
-      method: 'PUT',
-      token,
-      body: form,
-    });
-    await onRefresh();
-    setSavedMsg('GST rules saved and applied immediately to checkout & invoices.');
+    setGstError('');
+    try {
+      await apiRequest('/api/admin/gst-settings', {
+        method: 'PUT',
+        token,
+        body: form,
+      });
+      await onRefresh();
+      setSavedMsg('GST rules saved and applied immediately to checkout & invoices.');
+    } catch (err) {
+      setGstError(err instanceof Error ? err.message : 'Unable to save GST settings.');
+    }
   };
 
   const numAmt = Math.max(0, Number(simAmount) || 0);
@@ -647,6 +673,7 @@ export function AdminGstTab({
         >
           Save GST Settings
         </button>
+        {gstError && <p className="text-xs text-rose-600">{gstError}</p>}
         {savedMsg && (
           <p className="text-xs text-emerald-700 inline-flex items-center gap-1.5 ml-3">
             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -741,8 +768,10 @@ export function AdminCustomersTab({
   onRefresh: () => Promise<void>;
 }) {
   const [sub, setSub] = useState<'customers' | 'transactions' | 'inquiries'>('customers');
+  const [actionError, setActionError] = useState('');
 
   const handleRoleChange = async (customerId: string, role: UserRole) => {
+    setActionError('');
     try {
       await apiRequest(`/api/admin/customers/${customerId}/role`, {
         method: 'PATCH',
@@ -750,24 +779,32 @@ export function AdminCustomersTab({
         body: { role },
       });
       await onRefresh();
-    } catch {}
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update user role.');
+    }
   };
 
   const handleResolveInquiry = async (id: string, status: 'new' | 'resolved') => {
-    await apiRequest(`/api/admin/inquiries/${id}`, {
-      method: 'PATCH',
-      token,
-      body: { status },
-    });
-    await onRefresh();
+    setActionError('');
+    try {
+      await apiRequest(`/api/admin/inquiries/${id}`, {
+        method: 'PATCH',
+        token,
+        body: { status },
+      });
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update inquiry status.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {actionError && <p className="text-xs text-rose-600">{actionError}</p>}
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'customers' as const, label: `Customers & RBAC (${customers.length})` },
-          { id: 'transactions' as const, label: `Razorpay Transactions (${transactions.length})` },
+          { id: 'transactions' as const, label: `Payment Transactions (${transactions.length})` },
           { id: 'inquiries' as const, label: `Inquiries (${inquiries.length}) · Dispatch (${subscribers.length})` },
         ].map((item) => (
           <button
@@ -843,7 +880,7 @@ export function AdminCustomersTab({
           {transactions.length === 0 ? (
             <div className="p-10 text-center text-xs text-[#71717A]">
               <ShieldCheck className="w-7 h-7 mx-auto mb-2 text-[#A1A1AA]" />
-              Razorpay payment transactions, captures, failures, and refunds appear here.
+              Online payment transactions, captures, failures, and refunds appear here.
             </div>
           ) : (
             <table className="w-full text-left text-xs">
@@ -851,7 +888,7 @@ export function AdminCustomersTab({
                 <tr>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-3">Order</th>
-                  <th className="py-3 px-3">Razorpay IDs</th>
+                  <th className="py-3 px-3">Gateway IDs</th>
                   <th className="py-3 px-3">Amount</th>
                   <th className="py-3 px-4">Status</th>
                 </tr>
@@ -864,8 +901,8 @@ export function AdminCustomersTab({
                       {tx.orderNumber || 'Pending'}
                     </td>
                     <td className="py-2.5 px-3 font-mono text-[11px] text-[#52525B]">
-                      <div>Ord: {tx.razorpayOrderId}</div>
-                      {tx.razorpayPaymentId && <div>Pay: {tx.razorpayPaymentId}</div>}
+                      <div>Ord: {tx.gatewayOrderId || '—'}</div>
+                      {tx.gatewayPaymentId && <div>Pay: {tx.gatewayPaymentId}</div>}
                       {tx.refundId && <div className="text-amber-700">Ref: {tx.refundId}</div>}
                     </td>
                     <td className="py-2.5 px-3 font-mono font-semibold">

@@ -8,13 +8,6 @@ import type {
   ShippingZone,
 } from '../src/types.ts';
 
-export const IMG_HERO = '/src/assets/images/hero_calendar_editorial_1796902377290.jpg';
-export const IMG_WALL = '/src/assets/images/product_wall_calendar_1796902378160.jpg';
-export const IMG_DESK = '/src/assets/images/product_desk_calendar_1796902376165.jpg';
-export const IMG_PHOTO = '/src/assets/images/product_photo_calendar_1796902379561.jpg';
-export const IMG_NATURE = '/src/assets/images/product_nature_calendar_1796902378611.jpg';
-export const IMG_CORPORATE = '/src/assets/images/product_corporate_calendar_1796902378220.jpg';
-
 export const INITIAL_CATEGORIES: Category[] = [
   {
     id: 'cat-devotional-2027',
@@ -23,7 +16,7 @@ export const INITIAL_CATEGORIES: Category[] = [
     tagline: '14-page front & back heavy glossy devotional edition from Gwalior.',
     description:
       'Sacred 2027 calendar edition featuring the January 2027 Radha Naam plate and Vikram Samvat 2083 Panchang highlights.',
-    imageUrl: '/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg',
+    imageUrl: '/assets/aistudio/1_b5246635.jpg',
     displayOrder: 1,
   },
 ];
@@ -46,7 +39,22 @@ export const INITIAL_PRODUCTS: Product[] = [
     paperQualities: ['Heavy Glossy Paper (14 Pages Front & Back)'],
     pageCount: 14,
     designs: [{ name: 'Radha Naam Classic', hex: '#9A3412' }],
-    images: ['/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg'],
+    images: [
+      '/assets/aistudio/1_b5246635.jpg',
+      '/assets/aistudio/3_d4de1b04.jpg',
+      '/assets/aistudio/5_38eb2ff3.jpg',
+      '/assets/aistudio/7_9fc0e2d7.jpg',
+      '/assets/aistudio/9_1f23a0ef.jpg',
+      '/assets/aistudio/11_2fecae5b.jpg',
+      '/assets/aistudio/14_a3914a2c.jpg',
+      '/assets/aistudio/10_49d608e9.jpg',
+      '/assets/aistudio/8_7661a297.jpg',
+      '/assets/aistudio/6_04012f58.jpg',
+      '/assets/aistudio/4_71290f09.jpg',
+      '/assets/aistudio/2_037da0c2.jpg',
+      '/assets/aistudio/12_f5d4f65a.jpg',
+      '/assets/aistudio/13_3217500e.jpg',
+    ],
     hsnCode: '4910',
     gstRate: 12,
     rating: 4.9,

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
-  Maximize2,
   MessageCircle,
   Minus,
   Phone,
@@ -10,17 +9,19 @@ import {
   ShieldCheck,
   ShoppingBag,
   Truck,
-  X,
 } from 'lucide-react';
 import {
   CALENDAR_DIMENSIONS,
   type ShowcaseEditionItem,
 } from './ProductEditionGallery';
+import { CalendarSlider, resolveCalendarSlides } from './CalendarSlider';
 import { updateSeoForPage } from '../lib/format';
 import type { ActivePage } from './Header';
+import type { Product } from '../types';
 
 interface EditionDetailViewProps {
   edition: ShowcaseEditionItem;
+  product?: Product;
   onBack: () => void;
   onSelectEdition: (edition: ShowcaseEditionItem) => void;
   onScanAndPay: (edition: ShowcaseEditionItem, quantity: number) => void;
@@ -33,26 +34,37 @@ interface EditionDetailViewProps {
 
 export function EditionDetailView({
   edition,
+  product,
   onBack,
   onScanAndPay,
   onAddEditionToCart,
 }: EditionDetailViewProps) {
   const [quantity, setQuantity] = useState(1);
-  const [zoomOpen, setZoomOpen] = useState(false);
 
-  const totalAmount = edition.price * quantity;
+  const slides = resolveCalendarSlides(product?.images);
+  const livePrice = product?.price ?? edition.price;
+  const liveCompareAtPrice = product?.compareAtPrice ?? 299;
+  const liveTitle = product?.name || edition.title;
+  const liveSubtitle = product?.shortDescription || edition.subtitle;
+  const liveSku = product?.sku || 'EKG-2027-002';
+  const liveDimensions = product?.dimensions || CALENDAR_DIMENSIONS;
+  const livePageCount = product?.pageCount || 14;
+  const liveDeliveryMin = product?.deliveryDaysMin ?? 5;
+  const liveDeliveryMax = product?.deliveryDaysMax ?? 10;
+  const outOfStock = product ? product.stock <= 0 : false;
+  const maxQty = product && product.stock > 0 ? Math.min(100, product.stock) : 100;
+  const totalAmount = livePrice * quantity;
 
   useEffect(() => {
     setQuantity(1);
-    setZoomOpen(false);
     updateSeoForPage(
-      `${edition.title} — Ekagra`,
-      `${edition.subtitle}. 14 pages per calendar (front & back), ${CALENDAR_DIMENSIONS}, ₹${edition.price}. Printed in Gwalior with pan-India delivery.`,
+      `${liveTitle} — Ekagra`,
+      `${liveSubtitle}. ${livePageCount} pages per calendar (front & back), ${liveDimensions}, ₹${livePrice}. Printed in Gwalior with pan-India delivery.`,
     );
-  }, [edition]);
+  }, [edition, liveTitle, liveSubtitle, livePageCount, liveDimensions, livePrice]);
 
   const whatsappText = encodeURIComponent(
-    `Hello Ekagra, I would like to order ${quantity} cop${quantity === 1 ? 'y' : 'ies'} of the 2027 Calendar (₹${totalAmount} total) — ${edition.title}.`,
+    `Hello Ekagra, I would like to order ${quantity} cop${quantity === 1 ? 'y' : 'ies'} of the 2027 Calendar (₹${totalAmount} total) — ${liveTitle}.`,
   );
 
   return (
@@ -69,32 +81,21 @@ export function EditionDetailView({
         </button>
 
         <span className="font-mono text-xs text-[#71717A] tabular-nums">
-          SKU: EKG-2027-002 · {edition.hindiMonth}
+          SKU: {liveSku} · {edition.hindiMonth}
         </span>
       </div>
 
       {/* Main 2-Column Single-Product Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-        {/* Left: High-Res Calendar Sheet Preview */}
+        {/* Left: Interactive 14-Page Calendar Slider */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="relative bg-[#F7F2E8] border border-[#E4E4E7] rounded-lg overflow-hidden shadow-xs">
-            <button
-              type="button"
-              onClick={() => setZoomOpen(true)}
-              aria-label={`Zoom ${edition.title}`}
-              className="group w-full aspect-[3/4] sm:aspect-[4/4.6] flex items-center justify-center p-4 sm:p-6 block"
-            >
-              <img
-                src={edition.imageUrl}
-                alt={edition.title}
-                referrerPolicy="no-referrer"
-                className="max-h-full w-auto object-contain rounded shadow-sm transition-transform duration-300 group-hover:scale-[1.015]"
-              />
-              <span className="absolute top-3 right-3 sm:top-4 sm:right-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-black/70 text-white text-xs font-medium">
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>Zoom Full Sheet</span>
-              </span>
-            </button>
+          <div className="bg-[#F7F2E8] border border-[#E4E4E7] rounded-lg overflow-hidden shadow-xs">
+            <CalendarSlider
+              title={liveTitle}
+              subtitle={`${liveDimensions} · ₹${livePrice}`}
+              slides={slides}
+              aspectClassName="aspect-[3/4] sm:aspect-[4/4.6]"
+            />
           </div>
         </div>
 
@@ -105,17 +106,19 @@ export function EditionDetailView({
               {edition.code} · {edition.hindiMonth}
             </p>
             <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#18181B] mt-2 leading-tight">
-              {edition.title}
+              {liveTitle}
             </h1>
-            <p className="mt-2 text-sm text-[#52525B] leading-relaxed">{edition.subtitle}</p>
+            <p className="mt-2 text-sm text-[#52525B] leading-relaxed">{liveSubtitle}</p>
 
             <div className="mt-5 pt-5 border-t border-[#F4F4F5] flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <span className="font-mono text-3xl font-bold text-[#18181B] tabular-nums">
-                ₹{edition.price}
+                ₹{livePrice}
               </span>
-              <span className="text-sm font-mono text-[#71717A] line-through">₹299</span>
+              {liveCompareAtPrice > livePrice && (
+                <span className="text-sm font-mono text-[#71717A] line-through">₹{liveCompareAtPrice}</span>
+              )}
               <span className="text-xs sm:text-sm font-bold text-[#18181B]">
-                14 pages per calendar (front &amp; back)
+                {livePageCount} pages per calendar (front &amp; back)
               </span>
             </div>
           </div>
@@ -125,13 +128,13 @@ export function EditionDetailView({
             <div>
               <dt className="text-[#71717A]">Calendar Size</dt>
               <dd className="font-mono font-semibold text-[#18181B] mt-1 tabular-nums">
-                {CALENDAR_DIMENSIONS}
+                {liveDimensions}
               </dd>
             </div>
             <div>
               <dt className="text-[#71717A]">Total Pages</dt>
               <dd className="font-semibold text-[#18181B] mt-1">
-                14 pages (front &amp; back)
+                {livePageCount} pages (front &amp; back)
               </dd>
             </div>
             <div>
@@ -151,9 +154,10 @@ export function EditionDetailView({
               <div className="inline-flex items-center border border-[#D4D4D8] rounded-md bg-white">
                 <button
                   type="button"
+                  disabled={outOfStock}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   aria-label="Decrease quantity"
-                  className="w-10 h-10 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5]"
+                  className="w-10 h-10 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-50"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -162,9 +166,10 @@ export function EditionDetailView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => Math.min(100, q + 1))}
+                  disabled={outOfStock}
+                  onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
                   aria-label="Increase quantity"
-                  className="w-10 h-10 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5]"
+                  className="w-10 h-10 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-50"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -175,16 +180,18 @@ export function EditionDetailView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onAddEditionToCart(edition, quantity, false)}
-                  className="h-12 inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors"
+                  disabled={outOfStock}
+                  onClick={() => onAddEditionToCart({ ...edition, price: livePrice, title: liveTitle }, quantity, false)}
+                  className="h-12 inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] disabled:bg-[#A1A1AA] rounded-md transition-colors"
                 >
                   <ShoppingBag className="w-4 h-4" />
-                  <span>Add to Bag · ₹{totalAmount}</span>
+                  <span>{outOfStock ? 'Out of Stock' : `Add to Bag · ₹${totalAmount}`}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onAddEditionToCart(edition, quantity, true)}
-                  className="h-12 inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#18181B] rounded-md transition-colors"
+                  disabled={outOfStock}
+                  onClick={() => onAddEditionToCart({ ...edition, price: livePrice, title: liveTitle }, quantity, true)}
+                  className="h-12 inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#18181B] disabled:bg-[#A1A1AA] rounded-md transition-colors"
                 >
                   <span>Buy Now</span>
                 </button>
@@ -204,7 +211,7 @@ export function EditionDetailView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => onScanAndPay(edition, quantity)}
+                onClick={() => onScanAndPay({ ...edition, price: livePrice, title: liveTitle }, quantity)}
                 className="h-11 inline-flex items-center justify-center gap-2 px-4 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors"
               >
                 <QrCode className="w-3.5 h-3.5" />
@@ -224,7 +231,9 @@ export function EditionDetailView({
           <div className="pt-4 border-t border-[#E4E4E7] space-y-2.5 text-xs text-[#52525B]">
             <div className="flex items-center gap-2">
               <Truck className="w-4 h-4 text-[#1E3A8A] shrink-0" />
-              <span>Pan-India tracked courier dispatch in 5–10 days · Free delivery over ₹499</span>
+              <span>
+                Pan-India tracked courier dispatch in {liveDeliveryMin}–{liveDeliveryMax} days · Free delivery over ₹499
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0" />
@@ -233,49 +242,6 @@ export function EditionDetailView({
           </div>
         </div>
       </div>
-
-      {/* Fullscreen Zoom Modal */}
-      {zoomOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
-          onClick={() => setZoomOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={edition.title}
-        >
-          <div
-            className="bg-white rounded-lg max-w-3xl w-full max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-[#E4E4E7] shrink-0">
-              <div className="min-w-0">
-                <p className="text-[11px] sm:text-xs font-mono text-[#71717A] tabular-nums">
-                  {edition.code} · {edition.hindiMonth} · {CALENDAR_DIMENSIONS} · ₹{edition.price}
-                </p>
-                <h3 className="font-serif text-lg sm:text-2xl font-semibold text-[#18181B] truncate">
-                  {edition.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setZoomOpen(false)}
-                aria-label="Close zoom preview"
-                className="w-10 h-10 rounded-md text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#18181B] inline-flex items-center justify-center shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto bg-[#F7F2E8] p-3 sm:p-4 flex items-center justify-center min-h-0">
-              <img
-                src={edition.imageUrl}
-                alt={edition.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[74dvh] w-auto object-contain rounded shadow-sm"
-              />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

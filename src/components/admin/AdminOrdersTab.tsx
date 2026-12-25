@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Download,
   MessageSquarePlus,
@@ -60,6 +60,13 @@ export function AdminOrdersTab({ token, orders, onRefresh }: AdminOrdersTabProps
   });
 
   const selected = orders.find((o) => o.id === selectedOrderId) || filtered[0] || null;
+
+  useEffect(() => {
+    if (!selected) return;
+    setNextStatus(selected.status);
+    setTrackingInput(selected.trackingNumber || '');
+    setRefundAmount(String(Math.max(0, selected.totalAmount - (selected.refundAmount || 0))));
+  }, [selected?.id, selected?.status, selected?.trackingNumber, selected?.refundAmount, selected?.totalAmount]);
 
   const selectOrder = (o: Order) => {
     setSelectedOrderId(o.id);
@@ -189,7 +196,7 @@ export function AdminOrdersTab({ token, orders, onRefresh }: AdminOrdersTabProps
 
       {orders.length === 0 ? (
         <div className="bg-white border border-[#E4E4E7] rounded-lg p-12 text-center text-sm text-[#52525B]">
-          No orders recorded yet. Orders placed via Checkout appear here immediately with Razorpay verification and GST details.
+          No orders recorded yet. Orders placed via Checkout appear here immediately with payment verification and GST details.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -371,7 +378,7 @@ export function AdminOrdersTab({ token, orders, onRefresh }: AdminOrdersTabProps
                 </div>
               </form>
 
-              {/* Razorpay Refund Processing */}
+              {/* Payment Refund Processing */}
               {(selected.paymentStatus === 'Paid' || selected.paymentStatus === 'Partially Refunded') && (
                 <form
                   onSubmit={handleProcessRefund}
@@ -379,7 +386,7 @@ export function AdminOrdersTab({ token, orders, onRefresh }: AdminOrdersTabProps
                 >
                   <div className="text-xs font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                     <RotateCcw className="w-3.5 h-3.5 text-amber-700" />
-                    <span>Process Razorpay Refund</span>
+                    <span>Process Order Refund</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input

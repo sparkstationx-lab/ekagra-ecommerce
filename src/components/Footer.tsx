@@ -61,15 +61,6 @@ export function Footer({ categories, onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => onNavigate('qr')}
-                  className="hover:text-[#18181B] transition-colors"
-                >
-                  Order QR Code
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
                   onClick={() => onNavigate('checkout')}
                   className="hover:text-[#18181B] transition-colors"
                 >

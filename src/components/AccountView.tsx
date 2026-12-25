@@ -18,10 +18,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { Address, Order, OrderStatus, Product, UserProfile } from '../types';
-import { apiRequest } from '../lib/api';
+import { ApiError, apiRequest } from '../lib/api';
+import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from '../lib/supabase';
 import { INDIAN_STATES, downloadOrderInvoiceHtml, formatDateIN, formatINR } from '../lib/format';
 import { loadFrontendOrders, updateFrontendOrder } from '../lib/frontendStore';
-import { getSupabaseBrowserClient, isSupabaseBrowserConfigured } from '../lib/supabase';
 import { CalendarVisual } from './CalendarVisual';
 import { EkagraLogo } from './EkagraLogo';
 
@@ -94,6 +94,7 @@ export function AccountView({
   const [addrPin, setAddrPin] = useState('');
   const [addrGstin, setAddrGstin] = useState('');
   const [addrError, setAddrError] = useState('');
+  const [orderActionError, setOrderActionError] = useState('');
 
   // Public Order Tracker (available for both guests and signed-in users)
   const [trackOrderNo, setTrackOrderNo] = useState('');
@@ -130,19 +131,40 @@ export function AccountView({
     setAuthMessage(null);
     setAuthBusy(true);
     try {
-      // Use Supabase Auth directly if browser env vars are configured
-      if (isSupabaseBrowserConfigured) {
-        const supa = getSupabaseBrowserClient();
-        if (supa) {
-          const { data, error } = await supa.auth.signInWithPassword({ email, password });
-          if (!error && data.session?.access_token) {
+      const supa = isSupabaseBrowserConfigured ? getSupabaseBrowserClient() : null;
+      if (supa) {
+        const { data, error: supaError } = await supa.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (!supaError && data.session?.access_token) {
+          const accessToken = data.session.access_token;
+          try {
             const me = await apiRequest<{ user: UserProfile; orders: Order[] }>('/api/account/me', {
-              token: data.session.access_token,
+              token: accessToken,
             });
-            onAuthSuccess(data.session.access_token, me.user);
             setOrders(me.orders);
+            onAuthSuccess(accessToken, me.user);
+            return;
+          } catch {
+            const meta = (data.user?.user_metadata || {}) as Record<string, unknown>;
+            const appMeta = (data.user?.app_metadata || {}) as Record<string, unknown>;
+            const roleRaw = String(appMeta.role || meta.role || 'customer');
+            onAuthSuccess(accessToken, {
+              id: data.user.id,
+              name: String(meta.full_name || meta.name || email.split('@')[0] || 'Customer'),
+              email: data.user.email || email.trim(),
+              phone: String(meta.phone || ''),
+              role: roleRaw === 'admin' || roleRaw === 'manager' ? roleRaw : 'customer',
+              addresses: [],
+              wishlist: [],
+              createdAt: data.user.created_at || new Date().toISOString(),
+            });
             return;
           }
+        }
+        if (supaError && !supaError.message.toLowerCase().includes('invalid login credentials')) {
+          throw new Error(supaError.message);
         }
       }
 
@@ -163,22 +185,50 @@ export function AccountView({
     setAuthMessage(null);
     setAuthBusy(true);
     try {
-      if (isSupabaseBrowserConfigured) {
-        const supa = getSupabaseBrowserClient();
-        if (supa) {
-          const { data, error } = await supa.auth.signUp({
-            email,
-            password,
-            options: { data: { full_name: name, phone } },
-          });
-          if (!error && data.session?.access_token) {
-            const me = await apiRequest<{ user: UserProfile; orders: Order[] }>('/api/account/me', {
-              token: data.session.access_token,
-            });
-            onAuthSuccess(data.session.access_token, me.user);
-            return;
-          }
+      const supa = isSupabaseBrowserConfigured ? getSupabaseBrowserClient() : null;
+      if (supa) {
+        const { data, error: supaError } = await supa.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              full_name: name.trim(),
+              name: name.trim(),
+              phone: phone.trim(),
+            },
+          },
+        });
+        if (supaError) {
+          throw new Error(supaError.message);
         }
+        if (data.session?.access_token) {
+          const accessToken = data.session.access_token;
+          try {
+            const me = await apiRequest<{ user: UserProfile; orders: Order[] }>('/api/account/me', {
+              token: accessToken,
+            });
+            setOrders(me.orders);
+            onAuthSuccess(accessToken, me.user);
+          } catch {
+            onAuthSuccess(accessToken, {
+              id: data.user?.id || `supa-${Date.now()}`,
+              name: name.trim(),
+              email: email.trim(),
+              phone: phone.trim(),
+              role: 'customer',
+              addresses: [],
+              wishlist: [],
+              createdAt: new Date().toISOString(),
+            });
+          }
+          return;
+        }
+        setAuthMessage({
+          type: 'ok',
+          text: 'Account created. Please check your email inbox to confirm your address before signing in.',
+        });
+        setAuthMode('login');
+        return;
       }
 
       const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
@@ -198,20 +248,19 @@ export function AccountView({
     setAuthMessage(null);
     setAuthBusy(true);
     try {
-      if (isSupabaseBrowserConfigured) {
-        const supa = getSupabaseBrowserClient();
-        if (supa) {
-          const { error } = await supa.auth.resetPasswordForEmail(email, {
-            redirectTo: `${window.location.origin}/?page=account`,
-          });
-          if (!error) {
-            setAuthMessage({
-              type: 'ok',
-              text: 'Password reset link dispatched via Supabase Auth. Check your email inbox.',
-            });
-            return;
-          }
+      const supa = isSupabaseBrowserConfigured ? getSupabaseBrowserClient() : null;
+      if (supa) {
+        const { error: supaError } = await supa.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: `${window.location.origin}/?page=account`,
+        });
+        if (supaError) {
+          throw new Error(supaError.message);
         }
+        setAuthMessage({
+          type: 'ok',
+          text: 'Password reset link sent to your email address.',
+        });
+        return;
       }
 
       const res = await apiRequest<{ message: string; previewCode?: string }>('/api/auth/forgot-password', {
@@ -305,17 +354,21 @@ export function AccountView({
 
   const handleDeleteAddress = async (addressId: string) => {
     if (!authToken) return;
+    setAddrError('');
     try {
       const res = await apiRequest<{ user: UserProfile }>(`/api/account/addresses/${addressId}`, {
         method: 'DELETE',
         token: authToken,
       });
       onUserUpdated(res.user);
-    } catch {}
+    } catch (err) {
+      setAddrError(err instanceof Error ? err.message : 'Unable to delete address.');
+    }
   };
 
   const handleSetDefaultAddress = async (addressId: string) => {
     if (!authToken) return;
+    setAddrError('');
     try {
       const res = await apiRequest<{ user: UserProfile }>(`/api/account/addresses/${addressId}`, {
         method: 'PUT',
@@ -323,7 +376,9 @@ export function AccountView({
         body: { isDefault: true },
       });
       onUserUpdated(res.user);
-    } catch {}
+    } catch (err) {
+      setAddrError(err instanceof Error ? err.message : 'Unable to set default address.');
+    }
   };
 
   const DELIVERY_STAGES: OrderStatus[] = [
@@ -416,19 +471,30 @@ export function AccountView({
   };
 
   const handleCancelOrder = async (orderId: string) => {
+    setOrderActionError('');
     const foundLocal = localOrders.find((o) => o.id === orderId);
+    if (authToken) {
+      try {
+        const res = await apiRequest<{ order: Order }>(`/api/account/orders/${orderId}/cancel`, {
+          method: 'POST',
+          token: authToken,
+        });
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+        if (foundLocal) {
+          updateFrontendOrder(orderId, () => res.order);
+          setLocalOrders(loadFrontendOrders());
+        }
+        return;
+      } catch (err) {
+        if (!(err instanceof ApiError && err.isUnreachable)) {
+          setOrderActionError(err instanceof Error ? err.message : 'Unable to cancel order.');
+          return;
+        }
+      }
+    }
     if (foundLocal) {
       handleCancelLocalOrder(foundLocal);
-      return;
     }
-    if (!authToken) return;
-    try {
-      const res = await apiRequest<{ order: Order }>(`/api/account/orders/${orderId}/cancel`, {
-        method: 'POST',
-        token: authToken,
-      });
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
-    } catch {}
   };
 
   const handleTrackOrder = async (e: React.FormEvent) => {
@@ -442,17 +508,25 @@ export function AccountView({
         o.orderNumber.toUpperCase() === needle ||
         o.trackingNumber.toUpperCase() === needle,
     );
-    if (localHit) {
-      setTrackedOrder(localHit);
-      return;
-    }
+
     try {
       const q = new URLSearchParams({ orderNumber: trackOrderNo.trim() });
       if (trackEmail.trim()) q.set('email', trackEmail.trim());
       const res = await apiRequest<{ order: Order }>(`/api/orders/track?${q.toString()}`);
       setTrackedOrder(res.order);
+      if (localHit) {
+        updateFrontendOrder(localHit.id, () => res.order);
+        setLocalOrders(loadFrontendOrders());
+      }
+      return;
     } catch (err) {
-      setTrackError(err instanceof Error ? err.message : 'Order not found. Check your Order ID or Tracking Number.');
+      if (localHit) {
+        setTrackedOrder(localHit);
+        return;
+      }
+      setTrackError(
+        err instanceof Error ? err.message : 'Order not found. Check your Order ID or Tracking Number.',
+      );
     }
   };
 
@@ -954,6 +1028,11 @@ export function AccountView({
       {/* Tab 1: Orders */}
       {tab === 'orders' && (
         <div className="pt-8 space-y-5">
+          {orderActionError && (
+            <div className="p-3 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700">
+              {orderActionError}
+            </div>
+          )}
           {loadingOrders && combinedOrders.length === 0 ? (
             <p className="text-sm text-[#52525B]">Loading your orders...</p>
           ) : combinedOrders.length === 0 ? (
@@ -1070,6 +1149,9 @@ export function AccountView({
             </button>
           </div>
 
+          {addrError && !showAddrForm && (
+            <p className="text-xs text-rose-600">{addrError}</p>
+          )}
           {showAddrForm && (
             <form
               onSubmit={handleAddAddress}

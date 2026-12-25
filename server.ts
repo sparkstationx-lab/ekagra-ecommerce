@@ -25,21 +25,25 @@ import {
   validateCouponForSubtotal,
   type StoreDatabase,
 } from './server/store.ts';
+import { registerAdminRoutes } from './server/adminRoutes.ts';
 import {
-  RazorpayGatewayError,
-  createRazorpayOrderDirect,
-  createRazorpayOrderOnGateway,
+  createRazorpayOrder,
   getRazorpayCredentials,
+  RazorpayGatewayError,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
 } from './server/razorpay.ts';
 import {
+  hydrateStoreFromSupabase,
+  syncContactMessageToSupabase,
+  syncNewsletterToSupabase,
   syncOrderToSupabase,
   syncProductToSupabase,
+  syncReviewToSupabase,
   syncTransactionToSupabase,
+  syncWebhookEventToSupabase,
   verifySupabaseJwt,
 } from './server/supabase.ts';
-import { registerAdminRoutes } from './server/adminRoutes.ts';
 import { getHarivanshChantWav } from './server/tts.ts';
 import type {
   Address,
@@ -69,7 +73,33 @@ const VALID_PAYMENT_METHODS: PaymentMethod[] = [
   'Cash on Delivery',
 ];
 
-async function resolveOptionalAuth(req: Request): Promise<{ id: string; email: string; role: UserRole } | null> {
+function ensureSupabaseUserMirror(
+  db: StoreDatabase,
+  supaUser: { id: string; email: string; name: string; role: UserRole },
+) {
+  let existing = db.users.find((u) => u.id === supaUser.id || u.email === supaUser.email);
+  if (!existing) {
+    existing = {
+      id: supaUser.id,
+      name: supaUser.name,
+      email: supaUser.email,
+      phone: '',
+      role: supaUser.role,
+      addresses: [],
+      wishlist: [],
+      cart: [],
+      passwordHash: '',
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(existing);
+    persistDb(db);
+  }
+  return existing;
+}
+
+async function resolveOptionalAuth(
+  req: Request,
+): Promise<{ id: string; email: string; role: UserRole } | null> {
   const token = extractBearerToken(req.headers.authorization);
   if (!token) return null;
 
@@ -81,24 +111,8 @@ async function resolveOptionalAuth(req: Request): Promise<{ id: string; email: s
   const supaUser = await verifySupabaseJwt(token);
   if (supaUser) {
     const db = getDb();
-    let user = db.users.find((u) => u.email === supaUser.email);
-    if (!user) {
-      user = {
-        id: supaUser.id,
-        name: supaUser.name,
-        email: supaUser.email,
-        phone: '',
-        role: supaUser.role,
-        addresses: [],
-        wishlist: [],
-        cart: [],
-        passwordHash: '',
-        createdAt: new Date().toISOString(),
-      };
-      db.users.push(user);
-      persistDb(db);
-    }
-    return { id: user.id, email: user.email, role: user.role };
+    const mirrored = ensureSupabaseUserMirror(db, supaUser);
+    return { id: mirrored.id, email: mirrored.email, role: supaUser.role };
   }
 
   return null;
@@ -112,6 +126,130 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
   req.authUser = auth;
   next();
+}
+
+function promoteOrderAndTransactionPaid(
+  db: StoreDatabase,
+  params: {
+    order?: Order;
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+    gatewaySignature?: string | null;
+    method?: string;
+    amountInRupees?: number;
+    source: 'verify-payment' | 'webhook';
+  },
+): { order: Order | null; transaction: PaymentTransaction } {
+  const nowIso = new Date().toISOString();
+  const order =
+    params.order ||
+    findOrderByIdentifiers(db, {
+      gatewayOrderId: params.gatewayOrderId,
+      gatewayPaymentId: params.gatewayPaymentId,
+    });
+
+  if (order) {
+    order.paymentStatus = 'Paid';
+    order.paymentReference = params.gatewayPaymentId;
+    order.gatewayOrderId = params.gatewayOrderId || order.gatewayOrderId || null;
+    order.gatewayPaymentId = params.gatewayPaymentId;
+
+    if (order.status === 'Pending Payment') {
+      order.status = 'Confirmed';
+    }
+
+    if (order.stockDeducted === false) {
+      for (const item of order.items) {
+        const prod = db.products.find((p) => p.id === item.productId);
+        if (prod) {
+          const prevStock = prod.stock;
+          prod.stock = Math.max(0, prevStock - item.quantity);
+          logInventoryChange(db, {
+            product: prod,
+            changeQty: -item.quantity,
+            previousStock: prevStock,
+            newStock: prod.stock,
+            reason: 'order_placed',
+            referenceId: order.orderNumber,
+            note: `Deducted upon ${params.source} payment capture (${params.gatewayPaymentId})`,
+            actorEmail: order.customerEmail,
+          });
+          void syncProductToSupabase(prod);
+        }
+      }
+      order.stockDeducted = true;
+    }
+
+    if (order.couponCode && !order.couponCounted) {
+      const coupon = db.coupons.find(
+        (c) => c.code.toUpperCase() === order.couponCode!.toUpperCase(),
+      );
+      if (coupon) {
+        coupon.usageCount += 1;
+      }
+      order.couponCounted = true;
+    }
+
+    if (order.userId) {
+      const usr = db.users.find((u) => u.id === order.userId);
+      if (usr) usr.cart = [];
+    }
+
+    const alreadyLogged = order.timeline.some((t) =>
+      t.note.includes(params.gatewayPaymentId),
+    );
+    if (!alreadyLogged) {
+      order.timeline.push({
+        status: 'Confirmed',
+        timestamp: nowIso,
+        note: `Payment verified via ${params.source} (${params.gatewayPaymentId}).`,
+      });
+    }
+  }
+
+  let tx = findTransactionByIdentifiers(db, {
+    internalOrderId: order?.id,
+    orderNumber: order?.orderNumber,
+    gatewayOrderId: params.gatewayOrderId,
+    gatewayPaymentId: params.gatewayPaymentId,
+  });
+
+  if (tx) {
+    tx.orderId = order?.id || tx.orderId;
+    tx.orderNumber = order?.orderNumber || tx.orderNumber;
+    tx.gatewayOrderId = params.gatewayOrderId || tx.gatewayOrderId;
+    tx.gatewayPaymentId = params.gatewayPaymentId;
+    if (params.gatewaySignature) {
+      tx.gatewaySignature = params.gatewaySignature;
+    }
+    tx.status = 'captured';
+    tx.method = params.method || tx.method || order?.paymentMethod || 'Online';
+    tx.errorReason = null;
+    tx.updatedAt = nowIso;
+  } else {
+    tx = {
+      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+      orderId: order?.id || null,
+      orderNumber: order?.orderNumber || null,
+      gatewayOrderId: params.gatewayOrderId,
+      gatewayPaymentId: params.gatewayPaymentId,
+      gatewaySignature: params.gatewaySignature || null,
+      amount: params.amountInRupees ?? order?.totalAmount ?? 0,
+      currency: 'INR',
+      status: 'captured',
+      method: params.method || order?.paymentMethod || 'Online',
+      refundAmount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.paymentTransactions.unshift(tx);
+  }
+
+  persistDb(db);
+  if (order) void syncOrderToSupabase(order);
+  void syncTransactionToSupabase(tx);
+
+  return { order: order || null, transaction: tx };
 }
 
 function formatEstimatedDate(daysMin: number, daysMax: number): string {
@@ -153,137 +291,13 @@ function isAllowedCorsOrigin(origin: string): boolean {
   return false;
 }
 
-function finalizeInventoryAndCouponForOrder(db: StoreDatabase, order: Order): void {
-  const alreadyDeducted = db.inventoryLogs.some(
-    (log) => log.referenceId === order.orderNumber && log.reason === 'order_placed',
-  );
-  if (!alreadyDeducted) {
-    for (const item of order.items) {
-      if (item.productId === 'custom-studio-calendar') continue;
-      const prod = db.products.find((p) => p.id === item.productId || p.slug === item.productId);
-      if (prod) {
-        const prevStock = prod.stock;
-        prod.stock = Math.max(0, prevStock - item.quantity);
-        logInventoryChange(db, {
-          product: prod,
-          changeQty: -item.quantity,
-          previousStock: prevStock,
-          newStock: prod.stock,
-          reason: 'order_placed',
-          referenceId: order.orderNumber,
-          note: `Deducted for order ${order.orderNumber}`,
-          actorEmail: order.customerEmail,
-        });
-        void syncProductToSupabase(prod);
-      }
-    }
-  }
-
-  const couponTag = `coupon_counted:${order.orderNumber}`;
-  const alreadyCountedCoupon = order.timeline.some((entry) => entry.note.includes(couponTag));
-  if (order.couponCode && !alreadyCountedCoupon) {
-    const coupon = db.coupons.find(
-      (c) => c.code.toUpperCase() === order.couponCode!.toUpperCase(),
-    );
-    if (coupon && !alreadyDeducted) {
-      coupon.usageCount += 1;
-    }
-  }
-}
-
-function promoteOrderAndTransactionPaid(
-  db: StoreDatabase,
-  params: {
-    order?: Order;
-    tx?: PaymentTransaction;
-    razorpayOrderId: string;
-    razorpayPaymentId?: string | null;
-    razorpaySignature?: string | null;
-    paymentMethod?: string | null;
-    sourceLabel: string;
-  },
-): { order?: Order; tx?: PaymentTransaction; alreadyPaid: boolean } {
-  const nowIso = new Date().toISOString();
-  const { order } = params;
-  let { tx } = params;
-  const payId = (params.razorpayPaymentId || '').trim() || order?.razorpayPaymentId || null;
-  const rzpOrderId = (params.razorpayOrderId || '').trim() || order?.razorpayOrderId || tx?.razorpayOrderId || '';
-  const alreadyPaid = Boolean(order && order.paymentStatus === 'Paid');
-
-  if (order) {
-    if (!alreadyPaid) {
-      finalizeInventoryAndCouponForOrder(db, order);
-      order.paymentStatus = 'Paid';
-      if (order.status === 'Pending Payment' || order.status === 'Cancelled') {
-        order.status = 'Confirmed';
-      }
-      const alreadyHasConfirmNote = order.timeline.some(
-        (t) =>
-          t.status === 'Confirmed' &&
-          ((payId && t.note.includes(payId)) || t.note.includes('Payment verified')),
-      );
-      if (!alreadyHasConfirmNote) {
-        order.timeline.push({
-          status: 'Confirmed',
-          timestamp: nowIso,
-          note: `${params.sourceLabel}${payId ? ` (${payId})` : ''}.`,
-        });
-      }
-    }
-    if (rzpOrderId) order.razorpayOrderId = rzpOrderId;
-    if (payId) {
-      order.razorpayPaymentId = payId;
-      order.paymentReference = payId;
-    }
-    if (order.userId) {
-      const usr = db.users.find((u) => u.id === order.userId);
-      if (usr) usr.cart = [];
-    }
-    void syncOrderToSupabase(order);
-  }
-
-  if (!tx && (rzpOrderId || order)) {
-    tx = {
-      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-      orderId: order?.id || null,
-      orderNumber: order?.orderNumber || null,
-      razorpayOrderId: rzpOrderId || `ord_${order?.orderNumber || Date.now()}`,
-      razorpayPaymentId: payId,
-      razorpaySignature: params.razorpaySignature || null,
-      amount: order?.totalAmount || 0,
-      currency: 'INR',
-      status: 'captured',
-      method: params.paymentMethod || order?.paymentMethod || 'Razorpay',
-      refundAmount: 0,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-    db.paymentTransactions.unshift(tx);
-  } else if (tx) {
-    if (order) {
-      tx.orderId = order.id;
-      tx.orderNumber = order.orderNumber;
-    }
-    if (payId) tx.razorpayPaymentId = payId;
-    if (params.razorpaySignature) tx.razorpaySignature = params.razorpaySignature;
-    if (params.paymentMethod && tx.method === 'Razorpay') {
-      tx.method = params.paymentMethod;
-    }
-    if (tx.status !== 'refunded' && tx.status !== 'partially_refunded') {
-      tx.status = 'captured';
-    }
-    tx.errorReason = null;
-    tx.updatedAt = nowIso;
-  }
-
-  if (tx) {
-    void syncTransactionToSupabase(tx);
-  }
-
-  return { order, tx, alreadyPaid };
-}
-
 async function startServer() {
+  const db = getDb();
+  const hydratedFromSupabase = await hydrateStoreFromSupabase(db);
+  if (hydratedFromSupabase) {
+    persistDb(db);
+  }
+
   const app = express();
   app.set('trust proxy', 1);
 
@@ -303,248 +317,191 @@ async function startServer() {
     next();
   });
 
-  // =========================================================================
-  // RAZORPAY WEBHOOK (RAW BODY REQUIRED FOR HMAC-SHA256 SIGNATURE CHECK)
-  // =========================================================================
+  // Mount Razorpay webhook BEFORE express.json() so raw body bytes remain intact for HMAC verification
   app.post(
     '/api/webhooks/razorpay',
     express.raw({ type: 'application/json', limit: '2mb' }),
     (req, res) => {
-      const signature = String(req.headers['x-razorpay-signature'] || '');
-      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''), 'utf8');
+      const creds = getRazorpayCredentials();
+      if (!creds.webhookConfigured) {
+        res.status(503).json({
+          error: 'Razorpay webhook secret is not configured on the server.',
+        });
+        return;
+      }
+
+      const rawBody = Buffer.isBuffer(req.body)
+        ? req.body
+        : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || ''));
+      const signature = String(req.headers['x-razorpay-signature'] || '').trim();
 
       if (!verifyRazorpayWebhookSignature(rawBody, signature)) {
         res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
         return;
       }
 
-      let payload: {
-        event?: string;
-        payload?: {
-          payment?: {
-            entity?: {
-              id?: string;
-              order_id?: string;
-              amount?: number;
-              method?: string;
-              error_description?: string;
-              notes?: Record<string, unknown>;
-            };
-          };
-          order?: {
-            entity?: {
-              id?: string;
-              receipt?: string;
-              amount?: number;
-              status?: string;
-              notes?: Record<string, unknown>;
-            };
-          };
-          refund?: {
-            entity?: {
-              id?: string;
-              payment_id?: string;
-              amount?: number;
-              status?: string;
-              notes?: Record<string, unknown>;
-            };
-          };
-        };
-      };
+      let payload: Record<string, unknown>;
       try {
-        payload = JSON.parse(rawBody.toString('utf8'));
+        payload = JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>;
       } catch {
-        res.status(400).json({ error: 'Invalid webhook JSON payload.' });
+        res.status(400).json({ error: 'Malformed webhook JSON payload.' });
         return;
       }
 
-      const eventId =
-        String(req.headers['x-razorpay-event-id'] || '').trim() ||
-        crypto.createHash('sha256').update(rawBody).digest('hex');
+      const store = getDb();
       const eventType = String(payload.event || 'unknown');
+      const payloadObj = (payload.payload as Record<string, { entity?: Record<string, unknown> }>) || {};
+      const paymentEntity = payloadObj.payment?.entity;
+      const orderEntity = payloadObj.order?.entity;
+      const refundEntity = payloadObj.refund?.entity;
 
-      const db = getDb();
-      // Idempotency guard against duplicate webhook deliveries
-      if (db.webhookEvents.some((ev) => ev.eventId === eventId)) {
-        res.json({ received: true, duplicate: true });
+      const entityId = String(
+        paymentEntity?.id || orderEntity?.id || refundEntity?.id || '',
+      );
+      const headerEventId = String(req.headers['x-razorpay-event-id'] || '').trim();
+      const eventKey = headerEventId || `${eventType}:${entityId}`;
+
+      if (eventKey && store.webhookEvents.some((w) => w.id === eventKey)) {
+        res.status(200).json({ status: 'ok', duplicate: true });
         return;
       }
 
-      db.webhookEvents.unshift({
-        eventId,
-        provider: 'razorpay',
-        eventType,
-        processedAt: new Date().toISOString(),
-      });
-      if (db.webhookEvents.length > 2000) {
-        db.webhookEvents = db.webhookEvents.slice(0, 2000);
-      }
-
-      const nowIso = new Date().toISOString();
-      const paymentEntity = payload.payload?.payment?.entity;
-      const orderEntity = payload.payload?.order?.entity;
-      const refundEntity = payload.payload?.refund?.entity;
-
-      const mergedNotes: Record<string, unknown> = {
-        ...(orderEntity?.notes || {}),
-        ...(paymentEntity?.notes || {}),
-        ...(refundEntity?.notes || {}),
-      };
-      const internalOrderId =
-        typeof mergedNotes.internal_order_id === 'string'
-          ? mergedNotes.internal_order_id
-          : typeof mergedNotes.order_id === 'string'
-            ? mergedNotes.order_id
-            : null;
-      const orderNumber =
-        typeof mergedNotes.order_number === 'string'
-          ? mergedNotes.order_number
-          : typeof orderEntity?.receipt === 'string' && orderEntity.receipt.startsWith('EKG-')
-            ? orderEntity.receipt
-            : null;
-
-      const rzpOrderId = paymentEntity?.order_id || orderEntity?.id || null;
-      const rzpPaymentId = paymentEntity?.id || refundEntity?.payment_id || null;
+      const notes = ((paymentEntity?.notes || orderEntity?.notes || {}) as Record<string, unknown>);
+      const internalOrderId = typeof notes.internal_order_id === 'string' ? notes.internal_order_id : undefined;
+      const orderNumber = typeof notes.order_number === 'string' ? notes.order_number : undefined;
+      const gatewayOrderId = String(paymentEntity?.order_id || orderEntity?.id || '').trim();
+      const gatewayPaymentId = String(paymentEntity?.id || refundEntity?.payment_id || '').trim();
 
       if (eventType === 'payment.captured' || eventType === 'order.paid') {
-        const order = findOrderByIdentifiers(db, {
+        const matchedOrder = findOrderByIdentifiers(store, {
           internalOrderId,
           orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPaymentId,
+          gatewayOrderId,
+          gatewayPaymentId,
         });
-        const tx = findTransactionByIdentifiers(db, {
-          internalOrderId,
-          orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPaymentId,
-        });
-
-        promoteOrderAndTransactionPaid(db, {
-          order,
-          tx,
-          razorpayOrderId: rzpOrderId || '',
-          razorpayPaymentId: rzpPaymentId,
-          paymentMethod: paymentEntity?.method || null,
-          sourceLabel: `Payment captured via Razorpay webhook (${eventType})`,
+        const amountRupees = Math.round(
+          Number(paymentEntity?.amount || orderEntity?.amount || 0) / 100,
+        );
+        promoteOrderAndTransactionPaid(store, {
+          order: matchedOrder,
+          gatewayOrderId: gatewayOrderId || matchedOrder?.gatewayOrderId || '',
+          gatewayPaymentId: gatewayPaymentId || matchedOrder?.gatewayPaymentId || '',
+          method: typeof paymentEntity?.method === 'string' ? paymentEntity.method : undefined,
+          amountInRupees: amountRupees > 0 ? amountRupees : undefined,
+          source: 'webhook',
         });
       } else if (eventType === 'payment.failed') {
-        const order = findOrderByIdentifiers(db, {
+        const matchedOrder = findOrderByIdentifiers(store, {
           internalOrderId,
           orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPaymentId,
+          gatewayOrderId,
+          gatewayPaymentId,
         });
-        const tx = findTransactionByIdentifiers(db, {
-          internalOrderId,
-          orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPaymentId,
-        });
-        const failureReason =
-          paymentEntity?.error_description || 'Razorpay reported payment failure.';
+        const reason = String(
+          paymentEntity?.error_description ||
+            paymentEntity?.error_reason ||
+            'Payment failed at Razorpay gateway',
+        );
+        const nowIso = new Date().toISOString();
 
-        if (order && !['Paid', 'Refunded', 'Partially Refunded'].includes(order.paymentStatus)) {
-          order.paymentStatus = 'Failed';
-          if (rzpOrderId) order.razorpayOrderId = rzpOrderId;
-          if (rzpPaymentId) order.razorpayPaymentId = rzpPaymentId;
-          const alreadyLoggedFailure = order.timeline.some(
-            (t) =>
-              t.status === 'Payment Failed' &&
-              (rzpPaymentId ? t.note.includes(rzpPaymentId) : t.note === failureReason),
-          );
-          if (!alreadyLoggedFailure) {
-            order.timeline.push({
-              status: 'Payment Failed',
-              timestamp: nowIso,
-              note: rzpPaymentId ? `${failureReason} (${rzpPaymentId})` : failureReason,
-            });
-          }
-          void syncOrderToSupabase(order);
-        }
-        if (tx && !['captured', 'refunded', 'partially_refunded'].includes(tx.status)) {
-          if (order) {
-            tx.orderId = order.id;
-            tx.orderNumber = order.orderNumber;
-          }
-          if (rzpPaymentId) tx.razorpayPaymentId = rzpPaymentId;
-          tx.status = 'failed';
-          tx.errorReason = failureReason;
-          tx.updatedAt = nowIso;
-          void syncTransactionToSupabase(tx);
-        }
-      } else if (
-        (eventType === 'refund.processed' || eventType === 'refund.created') &&
-        refundEntity?.payment_id
-      ) {
-        const order = findOrderByIdentifiers(db, {
-          internalOrderId,
-          orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: refundEntity.payment_id,
-        });
-        const tx = findTransactionByIdentifiers(db, {
-          internalOrderId,
-          orderNumber,
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: refundEntity.payment_id,
-        });
-        const refundedRupees = Math.round((refundEntity.amount || 0) / 100);
-        if (order) {
-          const nextTotalRefund = Math.min(
-            order.totalAmount,
-            Math.max(order.refundAmount || 0, refundedRupees),
-          );
-          const isFull = nextTotalRefund >= order.totalAmount;
-          order.refundAmount = nextTotalRefund;
-          order.refundStatus = isFull ? 'Full' : 'Partial';
-          order.paymentStatus = isFull ? 'Refunded' : 'Partially Refunded';
-          if (isFull) order.status = 'Refunded';
-          const refundNote = `Razorpay webhook confirmed refund ${refundEntity.id} (₹${refundedRupees}).`;
-          if (!order.timeline.some((t) => refundEntity.id && t.note.includes(refundEntity.id))) {
-            order.timeline.push({
-              status: isFull ? 'Refunded' : 'Partially Refunded',
-              timestamp: nowIso,
-              note: refundNote,
-            });
-          }
-          void syncOrderToSupabase(order);
-        }
-        if (tx) {
-          const targetTotal = order ? order.totalAmount : tx.amount;
-          const nextTxRefund = Math.min(targetTotal, Math.max(tx.refundAmount || 0, refundedRupees));
-          const isFull = nextTxRefund >= targetTotal;
-          tx.refundId = refundEntity.id || tx.refundId;
-          tx.refundAmount = nextTxRefund;
-          tx.status = isFull ? 'refunded' : 'partially_refunded';
-          tx.updatedAt = nowIso;
-          void syncTransactionToSupabase(tx);
-        }
-      } else if (eventType === 'refund.failed' && refundEntity?.payment_id) {
-        const order = findOrderByIdentifiers(db, {
-          internalOrderId,
-          orderNumber,
-          razorpayPaymentId: refundEntity.payment_id,
-        });
-        if (
-          order &&
-          !order.timeline.some((t) => refundEntity.id && t.note.includes(`refund ${refundEntity.id} failed`))
-        ) {
-          order.timeline.push({
-            status: 'Refund Failed',
+        if (matchedOrder && matchedOrder.paymentStatus !== 'Paid') {
+          matchedOrder.paymentStatus = 'Failed';
+          matchedOrder.gatewayOrderId = gatewayOrderId || matchedOrder.gatewayOrderId || null;
+          matchedOrder.timeline.push({
+            status: matchedOrder.status,
             timestamp: nowIso,
-            note: `Razorpay webhook reported refund ${refundEntity.id} failed.`,
+            note: `Webhook recorded payment failure (${gatewayPaymentId || 'N/A'}): ${reason}`,
           });
-          void syncOrderToSupabase(order);
+          void syncOrderToSupabase(matchedOrder);
+        }
+
+        let tx = findTransactionByIdentifiers(store, {
+          internalOrderId: matchedOrder?.id,
+          orderNumber: matchedOrder?.orderNumber,
+          gatewayOrderId,
+          gatewayPaymentId,
+        });
+        if (tx) {
+          tx.status = 'failed';
+          tx.errorReason = reason;
+          tx.updatedAt = nowIso;
+        } else if (gatewayOrderId || gatewayPaymentId) {
+          tx = {
+            id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+            orderId: matchedOrder?.id || null,
+            orderNumber: matchedOrder?.orderNumber || null,
+            gatewayOrderId: gatewayOrderId || `ord_${orderNumber || 'unknown'}`,
+            gatewayPaymentId: gatewayPaymentId || null,
+            amount: Math.round(Number(paymentEntity?.amount || 0) / 100) || matchedOrder?.totalAmount || 0,
+            currency: 'INR',
+            status: 'failed',
+            method: typeof paymentEntity?.method === 'string' ? paymentEntity.method : 'Online',
+            refundAmount: 0,
+            errorReason: reason,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          store.paymentTransactions.unshift(tx);
+        }
+        if (tx) void syncTransactionToSupabase(tx);
+      } else if (eventType === 'refund.created' || eventType === 'refund.processed') {
+        const matchedOrder = findOrderByIdentifiers(store, {
+          internalOrderId,
+          orderNumber,
+          gatewayOrderId,
+          gatewayPaymentId,
+        });
+        const refundId = String(refundEntity?.id || '').trim();
+        const refundAmtRupees = Math.round(Number(refundEntity?.amount || 0) / 100);
+        const nowIso = new Date().toISOString();
+
+        if (matchedOrder && refundAmtRupees > 0) {
+          const isFull = refundAmtRupees >= matchedOrder.totalAmount;
+          matchedOrder.refundAmount = Math.max(matchedOrder.refundAmount || 0, refundAmtRupees);
+          matchedOrder.refundStatus = isFull ? 'Full' : 'Partial';
+          matchedOrder.paymentStatus = isFull ? 'Refunded' : 'Partially Refunded';
+          if (isFull) matchedOrder.status = 'Refunded';
+          matchedOrder.timeline.push({
+            status: matchedOrder.status,
+            timestamp: nowIso,
+            note: `Webhook synced refund ${refundId} (₹${refundAmtRupees.toLocaleString('en-IN')}).`,
+          });
+          void syncOrderToSupabase(matchedOrder);
+        }
+        const tx = findTransactionByIdentifiers(store, {
+          internalOrderId: matchedOrder?.id,
+          gatewayOrderId,
+          gatewayPaymentId,
+        });
+        if (tx && refundAmtRupees > 0) {
+          tx.refundId = refundId || tx.refundId;
+          tx.refundAmount = Math.max(tx.refundAmount || 0, refundAmtRupees);
+          tx.status =
+            tx.refundAmount >= tx.amount ? 'refunded' : 'partially_refunded';
+          tx.updatedAt = nowIso;
+          void syncTransactionToSupabase(tx);
         }
       }
 
-      persistDb(db);
-      res.json({ received: true });
+      if (eventKey) {
+        store.webhookEvents.unshift({
+          id: eventKey,
+          event: eventType,
+          entityId,
+          processedAt: new Date().toISOString(),
+        });
+        if (store.webhookEvents.length > 500) {
+          store.webhookEvents = store.webhookEvents.slice(0, 500);
+        }
+        void syncWebhookEventToSupabase({ eventId: eventKey, eventType, payload });
+      }
+
+      persistDb(store);
+      res.status(200).json({ status: 'ok', event: eventType });
     },
   );
 
-  // Standard JSON parser for all remaining routes
+  // Standard JSON parser for all routes
   app.use(express.json({ limit: '8mb' }));
 
   // Serve uploaded product images statically
@@ -675,6 +632,8 @@ async function startServer() {
     db.reviews.unshift(newReview);
     recalculateProductRating(db, product.id);
     persistDb(db);
+    void syncReviewToSupabase(newReview);
+    void syncProductToSupabase(product);
     res.status(201).json({ review: newReview, product });
   });
 
@@ -708,6 +667,41 @@ async function startServer() {
   app.get('/api/store/gst-settings', (_req, res) => {
     const db = getDb();
     res.json({ gstSettings: db.gstSettings });
+  });
+
+  app.get('/api/shipping/zones', (_req, res) => {
+    const db = getDb();
+    const zones = [...db.shippingZones]
+      .filter((z) => z.active)
+      .sort((a, b) => a.priority - b.priority)
+      .map((z) => ({
+        ...z,
+        methods: z.methods.filter((m) => m.active),
+      }));
+    res.json({ zones });
+  });
+
+  app.get('/api/store/config', (_req, res) => {
+    const db = getDb();
+    const now = Date.now();
+    const coupons = db.coupons.filter(
+      (c) =>
+        c.active &&
+        (!c.expiresAt || new Date(`${c.expiresAt}T23:59:59Z`).getTime() >= now) &&
+        (!c.usageLimit || c.usageCount < c.usageLimit),
+    );
+    const shippingZones = [...db.shippingZones]
+      .filter((z) => z.active)
+      .sort((a, b) => a.priority - b.priority)
+      .map((z) => ({
+        ...z,
+        methods: z.methods.filter((m) => m.active),
+      }));
+    res.json({
+      coupons,
+      shippingZones,
+      gstSettings: db.gstSettings,
+    });
   });
 
   // =========================================================================
@@ -777,104 +771,83 @@ async function startServer() {
   });
 
   // =========================================================================
-  // RAZORPAY PAYMENT GATEWAY (ORDER CREATION, SIGNATURE VERIFICATION)
+  // RAZORPAY PAYMENTS, VERIFICATION & ORDER CREATION
   // =========================================================================
 
   app.get('/api/payments/config', (_req, res) => {
-    const { keyId, configured } = getRazorpayCredentials();
+    const creds = getRazorpayCredentials();
     res.json({
-      razorpayConfigured: configured,
-      razorpayKeyId: configured ? keyId : null,
-      currency: 'INR',
-      supportedMethods: VALID_PAYMENT_METHODS,
+      configured: creds.configured,
+      webhookConfigured: creds.webhookConfigured,
+      keyId: creds.configured ? creds.keyId : null,
     });
   });
 
   app.post('/api/create-order', async (req, res) => {
+    const db = getDb();
     const {
       amount,
       currency,
       receipt,
-      notes,
       internal_order_id,
-      internalOrderId,
       order_number,
-      orderNumber,
+      notes,
     } = req.body || {};
-    const parsedAmount = Number(amount);
 
-    if (!Number.isFinite(parsedAmount) || !Number.isInteger(parsedAmount) || parsedAmount < 100) {
-      res.status(400).json({ error: 'Amount must be an integer of at least 100 paise (₹1.00).' });
+    const existingOrder = findOrderByIdentifiers(db, {
+      internalOrderId: typeof internal_order_id === 'string' ? internal_order_id : undefined,
+      orderNumber: typeof order_number === 'string' ? order_number : undefined,
+    });
+
+    const authoritativePaise = existingOrder
+      ? Math.round(existingOrder.totalAmount * 100)
+      : Math.round(Number(amount));
+
+    if (!Number.isFinite(authoritativePaise) || authoritativePaise < 100) {
+      res.status(400).json({ error: 'Order amount must be at least ₹1.00 (100 paise).' });
       return;
     }
 
-    const cleanInternalOrderId =
-      typeof internal_order_id === 'string' && internal_order_id.trim()
-        ? internal_order_id.trim()
-        : typeof internalOrderId === 'string' && internalOrderId.trim()
-          ? internalOrderId.trim()
-          : '';
-    const cleanOrderNumber =
-      typeof order_number === 'string' && order_number.trim()
-        ? order_number.trim()
-        : typeof orderNumber === 'string' && orderNumber.trim()
-          ? orderNumber.trim()
-          : '';
-
-    const cleanCurrency = typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : 'INR';
-    const cleanReceipt =
-      typeof receipt === 'string' && receipt.trim()
-        ? receipt.trim().slice(0, 40)
-        : cleanOrderNumber
-          ? cleanOrderNumber.slice(0, 40)
-          : `ekg_${Date.now()}`;
-
-    const baseNotes: Record<string, string> =
-      notes && typeof notes === 'object' && !Array.isArray(notes)
-        ? Object.fromEntries(
-            Object.entries(notes as Record<string, unknown>)
-              .slice(0, 13)
-              .map(([k, v]) => [String(k).slice(0, 64), String(v ?? '').slice(0, 256)]),
-          )
-        : {};
-
-    if (cleanInternalOrderId && !baseNotes.internal_order_id) {
-      baseNotes.internal_order_id = cleanInternalOrderId;
-    }
-    if (cleanOrderNumber && !baseNotes.order_number) {
-      baseNotes.order_number = cleanOrderNumber;
-    }
-    const cleanNotes = Object.keys(baseNotes).length > 0 ? baseNotes : undefined;
-
     try {
-      const rzpOrder = await createRazorpayOrderDirect({
-        amountPaise: parsedAmount,
-        currency: cleanCurrency,
-        receipt: cleanReceipt,
-        notes: cleanNotes,
+      const mergedNotes: Record<string, string> = {};
+      if (notes && typeof notes === 'object') {
+        for (const [k, v] of Object.entries(notes as Record<string, unknown>)) {
+          if (typeof v === 'string' || typeof v === 'number') {
+            mergedNotes[String(k).slice(0, 40)] = String(v).slice(0, 250);
+          }
+        }
+      }
+      if (existingOrder) {
+        mergedNotes.internal_order_id = existingOrder.id;
+        mergedNotes.order_number = existingOrder.orderNumber;
+      }
+
+      const created = await createRazorpayOrder({
+        amountPaise: authoritativePaise,
+        currency: typeof currency === 'string' ? currency : 'INR',
+        receipt:
+          typeof receipt === 'string' && receipt.trim()
+            ? receipt.trim()
+            : existingOrder?.orderNumber || `rcpt_${Date.now()}`,
+        notes: mergedNotes,
       });
 
-      const db = getDb();
       const nowIso = new Date().toISOString();
-      const linkedOrder = findOrderByIdentifiers(db, {
-        internalOrderId: cleanInternalOrderId,
-        orderNumber: cleanOrderNumber || cleanReceipt,
-      });
-      if (linkedOrder) {
-        linkedOrder.razorpayOrderId = rzpOrder.order_id;
-        void syncOrderToSupabase(linkedOrder);
+      if (existingOrder) {
+        existingOrder.gatewayOrderId = created.order_id;
+        void syncOrderToSupabase(existingOrder);
       }
 
       const tx: PaymentTransaction = {
         id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-        orderId: linkedOrder?.id || (cleanInternalOrderId || null),
-        orderNumber: linkedOrder?.orderNumber || (cleanOrderNumber || null),
-        razorpayOrderId: rzpOrder.order_id,
-        razorpayPaymentId: null,
-        amount: Math.round(rzpOrder.amount / 100),
-        currency: rzpOrder.currency,
+        orderId: existingOrder?.id || null,
+        orderNumber: existingOrder?.orderNumber || null,
+        gatewayOrderId: created.order_id,
+        gatewayPaymentId: null,
+        amount: Math.round(created.amount / 100),
+        currency: created.currency,
         status: 'created',
-        method: linkedOrder?.paymentMethod || 'Razorpay',
+        method: existingOrder?.paymentMethod || 'Online',
         refundAmount: 0,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -883,274 +856,153 @@ async function startServer() {
       persistDb(db);
       void syncTransactionToSupabase(tx);
 
-      res.status(200).json({
-        order_id: rzpOrder.order_id,
-        amount: rzpOrder.amount,
-        currency: rzpOrder.currency,
-        internal_order_id: linkedOrder?.id || (cleanInternalOrderId || null),
-        order_number: linkedOrder?.orderNumber || (cleanOrderNumber || null),
+      const { keyId } = getRazorpayCredentials();
+      res.json({
+        order_id: created.order_id,
+        amount: created.amount,
+        currency: created.currency,
+        key_id: keyId,
       });
     } catch (err) {
-      if (err instanceof RazorpayGatewayError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      res.status(500).json({ error: 'Unable to create Razorpay order.' });
+      const status = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Unable to create Razorpay payment order.',
+      });
     }
   });
 
   app.post('/api/verify-payment', (req, res) => {
-    const body = req.body || {};
-    const razorpayOrderId =
-      typeof body.razorpay_order_id === 'string'
-        ? body.razorpay_order_id.trim()
-        : typeof body.razorpayOrderId === 'string'
-          ? body.razorpayOrderId.trim()
-          : '';
-    const razorpayPaymentId =
-      typeof body.razorpay_payment_id === 'string'
-        ? body.razorpay_payment_id.trim()
-        : typeof body.razorpayPaymentId === 'string'
-          ? body.razorpayPaymentId.trim()
-          : '';
-    const razorpaySignature =
-      typeof body.razorpay_signature === 'string'
-        ? body.razorpay_signature.trim()
-        : typeof body.razorpaySignature === 'string'
-          ? body.razorpaySignature.trim()
-          : '';
-    const internalOrderId =
-      typeof body.internal_order_id === 'string'
-        ? body.internal_order_id.trim()
-        : typeof body.internalOrderId === 'string'
-          ? body.internalOrderId.trim()
-          : '';
-    const orderNumber =
-      typeof body.order_number === 'string'
-        ? body.order_number.trim()
-        : typeof body.orderNumber === 'string'
-          ? body.orderNumber.trim()
-          : '';
-
-    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
-      res.status(400).json({
-        verified: false,
-        error: 'Missing required payment fields: razorpay_order_id, razorpay_payment_id, razorpay_signature.',
-      });
-      return;
-    }
-
-    const { configured } = getRazorpayCredentials();
-    if (!configured) {
-      res.status(401).json({
-        verified: false,
-        error: 'Razorpay credentials are not configured on the server.',
-      });
-      return;
-    }
-
-    const isValid = verifyRazorpayPaymentSignature({
-      razorpayOrderId,
-      razorpayPaymentId,
-      razorpaySignature,
-    });
-
-    const db = getDb();
-    const nowIso = new Date().toISOString();
-    const order = findOrderByIdentifiers(db, {
-      internalOrderId,
-      orderNumber,
-      razorpayOrderId,
-      razorpayPaymentId,
-    });
-    const tx = findTransactionByIdentifiers(db, {
-      internalOrderId: internalOrderId || order?.id,
-      orderNumber: orderNumber || order?.orderNumber,
-      razorpayOrderId,
-      razorpayPaymentId,
-    });
-
-    if (!isValid) {
-      if (tx && !['captured', 'refunded', 'partially_refunded'].includes(tx.status)) {
-        tx.razorpayPaymentId = razorpayPaymentId;
-        tx.status = 'failed';
-        tx.errorReason = 'Signature verification failed';
-        tx.updatedAt = nowIso;
-        void syncTransactionToSupabase(tx);
-      }
-      if (order && !['Paid', 'Refunded', 'Partially Refunded'].includes(order.paymentStatus)) {
-        order.paymentStatus = 'Failed';
-        order.razorpayOrderId = razorpayOrderId;
-        order.razorpayPaymentId = razorpayPaymentId;
-        order.timeline.push({
-          status: 'Payment Failed',
-          timestamp: nowIso,
-          note: `Razorpay signature verification failed (${razorpayPaymentId}).`,
-        });
-        void syncOrderToSupabase(order);
-      }
-      persistDb(db);
-      res.status(400).json({
-        verified: false,
-        error: 'Invalid payment signature. Order was not marked as paid.',
-      });
-      return;
-    }
-
-    const promoted = promoteOrderAndTransactionPaid(db, {
-      order,
-      tx,
-      razorpayOrderId,
-      razorpayPaymentId,
-      razorpaySignature,
-      sourceLabel: 'Payment verified via Razorpay signature',
-    });
-    persistDb(db);
-
-    res.status(200).json({
-      verified: true,
-      success: true,
-      razorpay_order_id: razorpayOrderId,
-      razorpay_payment_id: razorpayPaymentId,
-      order: promoted.order || null,
-    });
-  });
-
-  app.post('/api/payments/razorpay/order', async (req, res) => {
-    const db = getDb();
-    const { items, couponCode, paymentMethod, shippingState, shippingPinCode, shippingMethodId } =
-      req.body || {};
-    if (!Array.isArray(items) || items.length === 0) {
-      res.status(400).json({ error: 'Your cart is empty.' });
-      return;
-    }
-
-    try {
-      const totals = calculateOrderTotals(db, items, couponCode, String(paymentMethod || 'UPI'), {
-        shippingState,
-        shippingPinCode,
-        shippingMethodId,
-        validateStock: true,
-      });
-
-      const rzp = await createRazorpayOrderOnGateway({
-        amountInRupees: totals.totalAmount,
-        receipt: `ekg_${Date.now()}`,
-        notes: {
-          zone: totals.shippingZone.name,
-          gstType: totals.gst.gstType,
-        },
-      });
-
-      const nowIso = new Date().toISOString();
-      const tx: PaymentTransaction = {
-        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-        orderId: null,
-        orderNumber: null,
-        razorpayOrderId: rzp.razorpayOrderId,
-        razorpayPaymentId: null,
-        amount: totals.totalAmount,
-        currency: rzp.currency,
-        status: 'created',
-        method: String(paymentMethod || 'UPI'),
-        refundAmount: 0,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      db.paymentTransactions.unshift(tx);
-      persistDb(db);
-      void syncTransactionToSupabase(tx);
-
-      res.json({
-        mode: rzp.mode,
-        razorpayOrderId: rzp.razorpayOrderId,
-        amount: rzp.amount,
-        currency: rzp.currency,
-        keyId: rzp.keyId,
-        totals,
-      });
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to initialize payment.' });
-    }
-  });
-
-  app.post('/api/payments/razorpay/failed', (req, res) => {
     const db = getDb();
     const {
-      razorpayOrderId,
-      razorpayPaymentId,
+      razorpay_payment_id,
+      razorpay_order_id,
+      razorpay_signature,
+      internal_order_id,
+      order_number,
+    } = req.body || {};
+
+    if (
+      typeof razorpay_payment_id !== 'string' ||
+      typeof razorpay_order_id !== 'string' ||
+      typeof razorpay_signature !== 'string' ||
+      !razorpay_payment_id.trim() ||
+      !razorpay_order_id.trim() ||
+      !razorpay_signature.trim()
+    ) {
+      res.status(400).json({
+        verified: false,
+        error: 'Missing Razorpay payment verification parameters.',
+      });
+      return;
+    }
+
+    const valid = verifyRazorpayPaymentSignature({
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+      razorpaySignature: razorpay_signature,
+    });
+
+    if (!valid) {
+      res.status(400).json({
+        verified: false,
+        error: 'Payment signature verification failed. Please contact support.',
+      });
+      return;
+    }
+
+    const matchedOrder = findOrderByIdentifiers(db, {
+      internalOrderId: typeof internal_order_id === 'string' ? internal_order_id : undefined,
+      orderNumber: typeof order_number === 'string' ? order_number : undefined,
+      gatewayOrderId: razorpay_order_id,
+      gatewayPaymentId: razorpay_payment_id,
+    });
+
+    const { order } = promoteOrderAndTransactionPaid(db, {
+      order: matchedOrder,
+      gatewayOrderId: razorpay_order_id.trim(),
+      gatewayPaymentId: razorpay_payment_id.trim(),
+      gatewaySignature: razorpay_signature.trim(),
+      source: 'verify-payment',
+    });
+
+    res.json({
+      verified: true,
+      razorpay_order_id: razorpay_order_id.trim(),
+      razorpay_payment_id: razorpay_payment_id.trim(),
+      order,
+    });
+  });
+
+  app.post('/api/payments/failed', (req, res) => {
+    const db = getDb();
+    const {
+      gatewayOrderId,
+      gatewayPaymentId,
       internalOrderId,
       orderNumber,
       reason,
     } = req.body || {};
-    const rzpOrderId = typeof razorpayOrderId === 'string' ? razorpayOrderId.trim() : '';
-    const rzpPayId = typeof razorpayPaymentId === 'string' ? razorpayPaymentId.trim() : '';
-    const intOrderId = typeof internalOrderId === 'string' ? internalOrderId.trim() : '';
-    const ordNo = typeof orderNumber === 'string' ? orderNumber.trim() : '';
-    const failureReason =
+
+    const cleanOrderId = typeof gatewayOrderId === 'string' ? gatewayOrderId.trim() : '';
+    const cleanPayId = typeof gatewayPaymentId === 'string' ? gatewayPaymentId.trim() : null;
+    const cleanReason =
       typeof reason === 'string' && reason.trim()
         ? reason.trim().slice(0, 300)
-        : 'Payment cancelled or declined';
+        : 'Payment cancelled or failed at checkout.';
+
+    const order = findOrderByIdentifiers(db, {
+      internalOrderId: typeof internalOrderId === 'string' ? internalOrderId : undefined,
+      orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
+      gatewayOrderId: cleanOrderId,
+      gatewayPaymentId: cleanPayId,
+    });
+
     const nowIso = new Date().toISOString();
-
-    if (rzpOrderId || intOrderId || ordNo || rzpPayId) {
-      const order = findOrderByIdentifiers(db, {
-        internalOrderId: intOrderId,
-        orderNumber: ordNo,
-        razorpayOrderId: rzpOrderId,
-        razorpayPaymentId: rzpPayId,
+    if (order && order.paymentStatus !== 'Paid') {
+      order.paymentStatus = 'Failed';
+      order.gatewayOrderId = cleanOrderId || order.gatewayOrderId || null;
+      order.timeline.push({
+        status: order.status,
+        timestamp: nowIso,
+        note: `Online payment failed: ${cleanReason}`,
       });
-      const tx = findTransactionByIdentifiers(db, {
-        internalOrderId: intOrderId || order?.id,
-        orderNumber: ordNo || order?.orderNumber,
-        razorpayOrderId: rzpOrderId,
-        razorpayPaymentId: rzpPayId,
-      });
-      let changed = false;
-
-      if (tx && !['captured', 'refunded', 'partially_refunded'].includes(tx.status)) {
-        if (order) {
-          tx.orderId = order.id;
-          tx.orderNumber = order.orderNumber;
-        }
-        if (rzpPayId) tx.razorpayPaymentId = rzpPayId;
-        tx.status = 'failed';
-        tx.errorReason = failureReason;
-        tx.updatedAt = nowIso;
-        void syncTransactionToSupabase(tx);
-        changed = true;
-      }
-
-      if (order && !['Paid', 'Refunded', 'Partially Refunded'].includes(order.paymentStatus)) {
-        order.paymentStatus = 'Failed';
-        if (rzpOrderId) order.razorpayOrderId = rzpOrderId;
-        if (rzpPayId) order.razorpayPaymentId = rzpPayId;
-        const alreadyLogged = order.timeline.some(
-          (t) =>
-            t.status === 'Payment Failed' &&
-            (rzpPayId ? t.note.includes(rzpPayId) : t.note === failureReason),
-        );
-        if (!alreadyLogged) {
-          order.timeline.push({
-            status: 'Payment Failed',
-            timestamp: nowIso,
-            note: rzpPayId ? `${failureReason} (${rzpPayId})` : failureReason,
-          });
-        }
-        void syncOrderToSupabase(order);
-        changed = true;
-      }
-
-      if (changed) {
-        persistDb(db);
-      }
+      void syncOrderToSupabase(order);
     }
-    res.json({ recorded: true });
-  });
 
-  // =========================================================================
-  // ORDERS CREATION & TRACKING (WITH DUPLICATE GUARD, GST, INVENTORY LOGS)
-  // =========================================================================
+    let tx = findTransactionByIdentifiers(db, {
+      internalOrderId: order?.id,
+      orderNumber: order?.orderNumber,
+      gatewayOrderId: cleanOrderId,
+      gatewayPaymentId: cleanPayId,
+    });
+    if (tx) {
+      tx.status = 'failed';
+      tx.gatewayPaymentId = cleanPayId || tx.gatewayPaymentId;
+      tx.errorReason = cleanReason;
+      tx.updatedAt = nowIso;
+    } else if (cleanOrderId || order) {
+      tx = {
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        orderId: order?.id || null,
+        orderNumber: order?.orderNumber || null,
+        gatewayOrderId: cleanOrderId || `ord_${order?.orderNumber || 'failed'}`,
+        gatewayPaymentId: cleanPayId,
+        amount: order?.totalAmount || 0,
+        currency: 'INR',
+        status: 'failed',
+        method: order?.paymentMethod || 'Online',
+        refundAmount: 0,
+        errorReason: cleanReason,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.paymentTransactions.unshift(tx);
+    }
+
+    persistDb(db);
+    if (tx) void syncTransactionToSupabase(tx);
+    res.json({ recorded: true, order: order || null });
+  });
 
   app.post('/api/orders', async (req: AuthedRequest, res) => {
     const db = getDb();
@@ -1165,10 +1017,8 @@ async function startServer() {
       items,
       couponCode,
       paymentMethod,
-      paymentDetails,
       pendingOnlinePayment,
       internalOrderId,
-      orderNumber: requestedOrderNumber,
     } = req.body || {};
 
     if (!customerName || typeof customerName !== 'string' || customerName.trim().length < 2) {
@@ -1206,76 +1056,20 @@ async function startServer() {
       return;
     }
 
-    const isPendingOnline = Boolean(pendingOnlinePayment) && paymentMethod !== 'Cash on Delivery';
-
-    // Duplicate payment/order idempotency guard
-    const incomingPaymentId =
-      typeof paymentDetails?.razorpayPaymentId === 'string' ? paymentDetails.razorpayPaymentId.trim() : '';
-    const incomingRzpOrderId =
-      typeof paymentDetails?.razorpayOrderId === 'string' ? paymentDetails.razorpayOrderId.trim() : '';
-    const incomingInternalOrderId =
-      typeof internalOrderId === 'string' ? internalOrderId.trim() : '';
-    const incomingOrderNo =
-      typeof requestedOrderNumber === 'string' ? requestedOrderNumber.trim() : '';
-
-    if (incomingPaymentId) {
-      const existingPaidOrder = db.orders.find(
-        (o) => o.razorpayPaymentId === incomingPaymentId && o.paymentStatus === 'Paid',
-      );
-      if (existingPaidOrder) {
-        res.status(200).json({ order: existingPaidOrder, duplicate: true });
-        return;
-      }
+    const isCod = paymentMethod === 'Cash on Delivery';
+    const isPendingOnline = !isCod && Boolean(pendingOnlinePayment);
+    if (!isCod && !isPendingOnline) {
+      res.status(400).json({
+        error: 'Online payment orders must initialize a pending gateway session via /api/create-order.',
+      });
+      return;
     }
 
-    // Cryptographic Razorpay signature verification when confirming an online payment
-    const { configured: rzpLive } = getRazorpayCredentials();
-    if (!isPendingOnline && paymentMethod !== 'Cash on Delivery') {
-      if (rzpLive) {
-        if (!incomingRzpOrderId || !incomingPaymentId || !paymentDetails?.razorpaySignature) {
-          res.status(400).json({ error: 'Missing Razorpay payment verification signature.' });
-          return;
-        }
-        const valid = verifyRazorpayPaymentSignature({
-          razorpayOrderId: incomingRzpOrderId,
-          razorpayPaymentId: incomingPaymentId,
-          razorpaySignature: String(paymentDetails.razorpaySignature),
-        });
-        if (!valid) {
-          res.status(400).json({ error: 'Payment signature verification failed. Order was not created.' });
-          return;
-        }
-      }
-
-      // If a pending order already exists on server, promote it idempotently instead of creating a second row
-      const existingPendingOrder = findOrderByIdentifiers(db, {
-        internalOrderId: incomingInternalOrderId,
-        orderNumber: incomingOrderNo,
-        razorpayOrderId: incomingRzpOrderId,
-        razorpayPaymentId: incomingPaymentId,
-      });
-      if (existingPendingOrder) {
-        const existingTx = findTransactionByIdentifiers(db, {
-          internalOrderId: existingPendingOrder.id,
-          orderNumber: existingPendingOrder.orderNumber,
-          razorpayOrderId: incomingRzpOrderId || existingPendingOrder.razorpayOrderId,
-          razorpayPaymentId: incomingPaymentId,
-        });
-        const promoted = promoteOrderAndTransactionPaid(db, {
-          order: existingPendingOrder,
-          tx: existingTx,
-          razorpayOrderId: incomingRzpOrderId || existingPendingOrder.razorpayOrderId || '',
-          razorpayPaymentId: incomingPaymentId,
-          razorpaySignature:
-            typeof paymentDetails?.razorpaySignature === 'string' ? paymentDetails.razorpaySignature : null,
-          paymentMethod,
-          sourceLabel: `Payment verified via ${paymentMethod}`,
-        });
-        persistDb(db);
-        res.status(200).json({
-          order: promoted.order,
-          duplicate: promoted.alreadyPaid,
-        });
+    // Reuse existing pending online order if client retries checkout creation for same draft ID
+    if (typeof internalOrderId === 'string' && internalOrderId.trim()) {
+      const existing = findOrderByIdentifiers(db, { internalOrderId });
+      if (existing) {
+        res.status(200).json({ order: existing });
         return;
       }
     }
@@ -1284,8 +1078,6 @@ async function startServer() {
       const calcInput = items.map((it: CartItem) => ({
         productId: it.productId,
         quantity: it.quantity,
-        customSize: it.selectedSize,
-        customPaper: it.selectedPaper,
       }));
       const totals = calculateOrderTotals(db, calcInput, couponCode, paymentMethod, {
         shippingState: shippingAddress.state,
@@ -1301,28 +1093,8 @@ async function startServer() {
 
       const sanitizedItems: CartItem[] = items.map((it: CartItem) => {
         const qty = Math.max(1, Math.min(100, Math.floor(Number(it.quantity) || 1)));
-        if (it.productId === 'custom-studio-calendar') {
-          let unitPrice = 999;
-          if (it.selectedSize?.includes('A3')) unitPrice = 1249;
-          else if (it.selectedSize?.includes('Desktop')) unitPrice = 849;
-          else if (it.selectedSize?.includes('Square')) unitPrice = 1149;
-          if (it.selectedPaper?.includes('350 GSM')) unitPrice += 150;
-          return {
-            id: `oi-${crypto.randomUUID().slice(0, 8)}`,
-            productId: 'custom-studio-calendar',
-            slug: 'custom-studio-calendar',
-            name: String(it.name || 'Custom Studio Calendar 2027').slice(0, 120),
-            image: it.image && isSafeImageUrl(it.image) ? it.image : undefined,
-            unitPrice,
-            quantity: qty,
-            selectedSize: String(it.selectedSize || 'A4 Wall (21 × 30 cm)').slice(0, 60),
-            selectedPaper: String(it.selectedPaper || '300 GSM Archival Matte').slice(0, 60),
-            selectedDesign: String(it.selectedDesign || 'Custom Edition').slice(0, 60),
-            customConfig: it.customConfig || null,
-          };
-        }
         const prod = db.products.find((p) => p.id === it.productId || p.slug === it.productId)!;
-        if (!isPendingOnline) {
+        if (isCod) {
           const prevStock = prod.stock;
           prod.stock = Math.max(0, prevStock - qty);
           logInventoryChange(db, {
@@ -1332,7 +1104,7 @@ async function startServer() {
             newStock: prod.stock,
             reason: 'order_placed',
             referenceId: orderNumber,
-            note: `Deducted for order ${orderNumber}`,
+            note: `Deducted for COD order ${orderNumber}`,
             actorEmail: customerEmail.trim().toLowerCase(),
           });
           void syncProductToSupabase(prod);
@@ -1349,25 +1121,16 @@ async function startServer() {
           selectedSize: String(it.selectedSize || prod.sizes[0] || prod.dimensions).slice(0, 60),
           selectedPaper: String(it.selectedPaper || prod.paperQualities[0] || 'Heavy Glossy Paper').slice(0, 60),
           selectedDesign: String(it.selectedDesign || prod.designs[0]?.name || 'Standard').slice(0, 60),
-          customConfig: null,
         };
       });
 
-      if (!isPendingOnline && totals.appliedCoupon) {
+      let couponCounted = false;
+      if (isCod && totals.appliedCoupon) {
         totals.appliedCoupon.usageCount += 1;
+        couponCounted = true;
       }
 
-      const paymentStatus = isPendingOnline
-        ? 'Pending'
-        : paymentMethod === 'Cash on Delivery'
-          ? 'Pending COD'
-          : 'Paid';
-      const resolvedPaymentId = isPendingOnline
-        ? 'PENDING_RAZORPAY'
-        : incomingPaymentId ||
-          (paymentMethod === 'Cash on Delivery'
-            ? `COD-${db.orderSequence}`
-            : `pay_ekg_${crypto.randomBytes(6).toString('hex')}`);
+      const resolvedPaymentRef = isCod ? `COD-${db.orderSequence}` : `PEND-${db.orderSequence}`;
 
       const cleanShipping = {
         fullName: customerName.trim().slice(0, 80),
@@ -1432,71 +1195,32 @@ async function startServer() {
         gstAmount: totals.gst.gstAmount,
         totalAmount: totals.totalAmount,
         paymentMethod,
-        paymentStatus,
-        paymentReference: resolvedPaymentId,
-        razorpayOrderId: incomingRzpOrderId || null,
-        razorpayPaymentId:
-          isPendingOnline || paymentMethod === 'Cash on Delivery' ? null : resolvedPaymentId,
-        status: isPendingOnline ? 'Pending Payment' : 'Confirmed',
+        paymentStatus: isCod ? 'Pending COD' : 'Pending',
+        paymentReference: resolvedPaymentRef,
+        gatewayOrderId: null,
+        gatewayPaymentId: null,
+        status: isCod ? 'Confirmed' : 'Pending Payment',
         trackingNumber: `EKG-TRK-${db.orderSequence}`,
         estimatedDelivery: formatEstimatedDate(daysMin, daysMax),
         refundAmount: 0,
         refundStatus: 'None',
+        stockDeducted: isCod,
+        couponCounted,
         notes: [],
         timeline: [
           {
-            status: isPendingOnline ? 'Pending Payment' : 'Confirmed',
+            status: isCod ? 'Confirmed' : 'Pending Payment',
             timestamp: nowIso,
-            note: isPendingOnline
-              ? `Order initialized for ${paymentMethod} payment via Razorpay.`
-              : paymentMethod === 'Cash on Delivery'
-                ? 'Order confirmed with Cash on Delivery.'
-                : `Payment verified via ${paymentMethod} (${resolvedPaymentId}).`,
+            note: isCod
+              ? 'Order confirmed with Cash on Delivery.'
+              : 'Order initiated; awaiting Razorpay online payment verification.',
           },
         ],
-        emailConfirmationSent: !isPendingOnline,
+        emailConfirmationSent: isCod,
         createdAt: nowIso,
       };
 
-      // Update or create payment transaction record when payment is already verified
-      if (!isPendingOnline && paymentMethod !== 'Cash on Delivery') {
-        const existingTx = findTransactionByIdentifiers(db, {
-          razorpayOrderId: incomingRzpOrderId,
-          razorpayPaymentId: resolvedPaymentId,
-        });
-        if (existingTx) {
-          existingTx.orderId = order.id;
-          existingTx.orderNumber = order.orderNumber;
-          existingTx.razorpayPaymentId = resolvedPaymentId;
-          existingTx.razorpaySignature =
-            typeof paymentDetails?.razorpaySignature === 'string' ? paymentDetails.razorpaySignature : null;
-          existingTx.status = 'captured';
-          existingTx.updatedAt = nowIso;
-          void syncTransactionToSupabase(existingTx);
-        } else {
-          const newTx: PaymentTransaction = {
-            id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            razorpayOrderId: incomingRzpOrderId || `ord_${order.orderNumber}`,
-            razorpayPaymentId: resolvedPaymentId,
-            razorpaySignature:
-              typeof paymentDetails?.razorpaySignature === 'string' ? paymentDetails.razorpaySignature : null,
-            amount: order.totalAmount,
-            currency: 'INR',
-            status: 'captured',
-            method: paymentMethod,
-            refundAmount: 0,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-          db.paymentTransactions.unshift(newTx);
-          void syncTransactionToSupabase(newTx);
-        }
-      }
-
-      // Clear logged-in user's server cart after confirmed order placement
-      if (!isPendingOnline && authPayload) {
+      if (isCod && authPayload) {
         const u = db.users.find((usr) => usr.id === authPayload.id);
         if (u) u.cart = [];
       }
@@ -1823,8 +1547,29 @@ async function startServer() {
       res.status(404).json({ error: 'User not found.' });
       return;
     }
-    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 50) : [];
-    user.cart = items;
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 50) : [];
+    const sanitized: CartItem[] = [];
+    for (const raw of rawItems) {
+      if (!raw || typeof raw !== 'object') continue;
+      const productId = typeof raw.productId === 'string' ? raw.productId.trim().slice(0, 80) : '';
+      if (!productId) continue;
+      const quantity = Math.max(1, Math.min(100, Math.floor(Number(raw.quantity) || 1)));
+      const unitPrice = Math.max(0, Math.round(Number(raw.unitPrice) || 0));
+      sanitized.push({
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : `${productId}-${Date.now()}`,
+        productId,
+        slug: typeof raw.slug === 'string' ? raw.slug.trim().slice(0, 80) : productId,
+        name: typeof raw.name === 'string' ? raw.name.trim().slice(0, 140) : productId,
+        image: typeof raw.image === 'string' && isSafeImageUrl(raw.image) ? raw.image : undefined,
+        artworkVariant: typeof raw.artworkVariant === 'string' ? raw.artworkVariant.slice(0, 40) : undefined,
+        unitPrice,
+        quantity,
+        selectedSize: typeof raw.selectedSize === 'string' ? raw.selectedSize.trim().slice(0, 80) : '',
+        selectedPaper: typeof raw.selectedPaper === 'string' ? raw.selectedPaper.trim().slice(0, 80) : '',
+        selectedDesign: typeof raw.selectedDesign === 'string' ? raw.selectedDesign.trim().slice(0, 80) : '',
+      });
+    }
+    user.cart = sanitized;
     persistDb(db);
     res.json({ items: user.cart });
   });
@@ -1850,28 +1595,40 @@ async function startServer() {
       return;
     }
 
+    const previousStatus = order.status;
     order.status = 'Cancelled';
-    for (const item of order.items) {
-      const prod = db.products.find((p) => p.id === item.productId);
-      if (prod) {
-        const prev = prod.stock;
-        prod.stock += item.quantity;
-        logInventoryChange(db, {
-          product: prod,
-          changeQty: item.quantity,
-          previousStock: prev,
-          newStock: prod.stock,
-          reason: 'order_cancelled',
-          referenceId: order.orderNumber,
-          note: `Customer cancelled order ${order.orderNumber}`,
-          actorEmail: user.email,
-        });
+    if (previousStatus !== 'Pending Payment' && order.stockDeducted !== false) {
+      for (const item of order.items) {
+        const prod = db.products.find((p) => p.id === item.productId);
+        if (prod) {
+          const prev = prod.stock;
+          prod.stock += item.quantity;
+          logInventoryChange(db, {
+            product: prod,
+            changeQty: item.quantity,
+            previousStock: prev,
+            newStock: prod.stock,
+            reason: 'order_cancelled',
+            referenceId: order.orderNumber,
+            note: `Customer cancelled order ${order.orderNumber}`,
+            actorEmail: user.email,
+          });
+          void syncProductToSupabase(prod);
+        }
       }
+      order.stockDeducted = false;
     }
+    const refundSuffix =
+      order.paymentStatus === 'Paid'
+        ? ' Studio team will process your online payment refund.'
+        : '';
     order.timeline.push({
       status: 'Cancelled',
       timestamp: new Date().toISOString(),
-      note: 'Order cancelled by customer from Account Dashboard. Inventory restored.',
+      note:
+        previousStatus !== 'Pending Payment'
+          ? `Order cancelled by customer from Account Dashboard. Inventory restored.${refundSuffix}`
+          : 'Unpaid pending order cancelled by customer from Account Dashboard.',
     });
     persistDb(db);
     void syncOrderToSupabase(order);
@@ -1890,12 +1647,14 @@ async function startServer() {
       return;
     }
     if (!db.newsletterSubscribers.some((s) => s.email === email)) {
-      db.newsletterSubscribers.unshift({
+      const sub = {
         id: `nl-${crypto.randomUUID().slice(0, 8)}`,
         email,
         createdAt: new Date().toISOString(),
-      });
+      };
+      db.newsletterSubscribers.unshift(sub);
       persistDb(db);
+      void syncNewsletterToSupabase(sub);
     }
     res.status(201).json({ subscribed: true, message: 'Thank you for joining the Ekagra Dispatch.' });
   });
@@ -1928,6 +1687,7 @@ async function startServer() {
     };
     db.contactMessages.unshift(entry);
     persistDb(db);
+    void syncContactMessageToSupabase(entry);
     res.status(201).json({
       message: 'Your inquiry has been received. Our Gwalior studio responds within 1 business day.',
       inquiry: entry,
@@ -1953,6 +1713,10 @@ async function startServer() {
     }
   });
 
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   // =========================================================================
   // VITE DEV MIDDLEWARE / PRODUCTION STATIC ASSETS
   // =========================================================================
@@ -1960,7 +1724,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1972,9 +1736,38 @@ async function startServer() {
     });
   }
 
-  const PORT = Number(process.env.PORT || 3000);
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ekagra server running on http://0.0.0.0:${PORT}`);
+  const readCliArg = (name: string): string | undefined => {
+    const prefix = `--${name}=`;
+    for (let i = 0; i < process.argv.length; i += 1) {
+      const arg = process.argv[i];
+      if (arg === `--${name}` && i + 1 < process.argv.length) {
+        return process.argv[i + 1];
+      }
+      if (arg.startsWith(prefix)) {
+        return arg.slice(prefix.length);
+      }
+    }
+    return undefined;
+  };
+
+  const cliPort = Number(readCliArg('port'));
+  const cliHost = readCliArg('host');
+  const envPort = Number(process.env.PORT || 0);
+  const nginxPort = Number(process.env.NGINX_PORT || 0);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT || 3000);
+
+  const PORT =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : process.env.NODE_ENV !== 'production' && nginxPort > 0 && envPort === nginxPort
+        ? defaultAppPort
+        : envPort > 0
+          ? envPort
+          : defaultAppPort;
+  const HOST = cliHost || process.env.HOST || '0.0.0.0';
+
+  app.listen(PORT, HOST, () => {
+    console.log(`Ekagra server running on http://${HOST}:${PORT}`);
   });
 }
 

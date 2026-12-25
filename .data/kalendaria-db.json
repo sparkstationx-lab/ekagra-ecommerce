@@ -8,66 +8,9 @@
       "description": "Sacred 2027 calendar editions featuring Shri Radha Krishna, Vrindavan Dham, Barsana, and Vikram Samvat 2083–84 Panchang highlights.",
       "imageUrl": "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.30_2a33055b.jpeg",
       "displayOrder": 1
-    },
-    {
-      "id": "cat-wall-editions",
-      "slug": "wall-editions",
-      "name": "Archival Wall Calendars",
-      "tagline": "Large-format 48 × 73 cm wall plates for homes and mandirs.",
-      "description": "High-definition color-calibrated wall calendars printed on heavy glossy paper stock with crisp Devanagari & English dates.",
-      "imageUrl": "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__1__045c76a7.jpeg",
-      "displayOrder": 2
     }
   ],
   "products": [
-    {
-      "id": "cover-2027",
-      "slug": "shri-radha-krishna-2027-cover-edition",
-      "sku": "EKG-2027-001",
-      "name": "Shri Radha Krishna & Sant Shri Hit Premanand Ji · 2027 Calendar",
-      "categorySlug": "devotional-2027",
-      "categoryName": "2027 Devotional Calendars",
-      "shortDescription": "Ornamental Floral Gold Frame 2027 Edition · 14 pages (front & back).",
-      "description": "Complete 14-page (front & back) 2027 Devotional Wall Calendar printed at Ekagra Gwalior on heavy glossy paper. Measures Width 48 cm × Length 73 cm with clear Vikram Samvat 2083–84 Panchang dates and festivals.",
-      "price": 199,
-      "compareAtPrice": 299,
-      "dimensions": "Width 48 cm · Length 73 cm",
-      "sizes": [
-        "48 × 73 cm Wall Edition"
-      ],
-      "paperQualities": [
-        "Heavy Glossy Paper (14 Pages Front & Back)"
-      ],
-      "pageCount": 14,
-      "designs": [
-        {
-          "name": "Floral Gold Frame",
-          "hex": "#C69214"
-        },
-        {
-          "name": "Saffron Heritage",
-          "hex": "#D97706"
-        }
-      ],
-      "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.30_2a33055b.jpeg",
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg"
-      ],
-      "hsnCode": "4910",
-      "gstRate": 12,
-      "rating": 4.9,
-      "reviewCount": 0,
-      "stock": 250,
-      "lowStockThreshold": 20,
-      "status": "published",
-      "isFeatured": true,
-      "isBestSeller": true,
-      "isNewArrival": true,
-      "isSeasonalOffer": false,
-      "deliveryDaysMin": 4,
-      "deliveryDaysMax": 7,
-      "createdAt": "2026-12-01T10:00:00Z"
-    },
     {
       "id": "jan-2027",
       "slug": "january-2027-radha-naam-edition",
@@ -100,7 +43,7 @@
       "gstRate": 12,
       "rating": 4.9,
       "reviewCount": 0,
-      "stock": 180,
+      "stock": 179,
       "lowStockThreshold": 20,
       "status": "published",
       "isFeatured": true,
@@ -110,178 +53,6 @@
       "deliveryDaysMin": 4,
       "deliveryDaysMax": 7,
       "createdAt": "2026-12-02T10:00:00Z"
-    },
-    {
-      "id": "feb-2027",
-      "slug": "february-2027-shri-vrindavan-dham",
-      "sku": "EKG-2027-003",
-      "name": "फरवरी 2027 · Shri Vrindavan Dham Calendar",
-      "categorySlug": "devotional-2027",
-      "categoryName": "2027 Devotional Calendars",
-      "shortDescription": "श्री वृन्दावन धाम प्रवेश द्वार · बाँके बिहारी जी · 14 pages.",
-      "description": "Full 14-page 2027 Calendar edition featuring the sacred Vrindavan Dham gateway artwork with crisp Panchang dates and Ekadashi markings.",
-      "price": 199,
-      "compareAtPrice": 299,
-      "dimensions": "Width 48 cm · Length 73 cm",
-      "sizes": [
-        "48 × 73 cm Wall Edition"
-      ],
-      "paperQualities": [
-        "Heavy Glossy Paper (14 Pages Front & Back)"
-      ],
-      "pageCount": 14,
-      "designs": [
-        {
-          "name": "Vrindavan Marigold",
-          "hex": "#B45309"
-        }
-      ],
-      "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__1__045c76a7.jpeg"
-      ],
-      "hsnCode": "4910",
-      "gstRate": 12,
-      "rating": 4.8,
-      "reviewCount": 0,
-      "stock": 160,
-      "lowStockThreshold": 20,
-      "status": "published",
-      "isFeatured": true,
-      "isBestSeller": false,
-      "isNewArrival": true,
-      "isSeasonalOffer": true,
-      "deliveryDaysMin": 4,
-      "deliveryDaysMax": 7,
-      "createdAt": "2026-12-03T10:00:00Z"
-    },
-    {
-      "id": "mar-2027",
-      "slug": "march-2027-shri-radha-rani-barsana",
-      "sku": "EKG-2027-004",
-      "name": "मार्च 2027 · Shri Radha Rani, Barsana Calendar",
-      "categorySlug": "wall-editions",
-      "categoryName": "Archival Wall Calendars",
-      "shortDescription": "बरसाना धाम · होली एवं प्रमुख व्रत-त्यौहार · 14 pages front & back.",
-      "description": "Full 14-page 2027 Devotional Wall Calendar highlighting Barsana Dham and Holi festival Panchang details on heavy glossy paper.",
-      "price": 199,
-      "compareAtPrice": 299,
-      "dimensions": "Width 48 cm · Length 73 cm",
-      "sizes": [
-        "48 × 73 cm Wall Edition"
-      ],
-      "paperQualities": [
-        "Heavy Glossy Paper (14 Pages Front & Back)"
-      ],
-      "pageCount": 14,
-      "designs": [
-        {
-          "name": "Barsana Crimson Gold",
-          "hex": "#991B1B"
-        }
-      ],
-      "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31_d549da08.jpeg"
-      ],
-      "hsnCode": "4910",
-      "gstRate": 12,
-      "rating": 4.9,
-      "reviewCount": 0,
-      "stock": 140,
-      "lowStockThreshold": 20,
-      "status": "published",
-      "isFeatured": false,
-      "isBestSeller": true,
-      "isNewArrival": true,
-      "isSeasonalOffer": true,
-      "deliveryDaysMin": 4,
-      "deliveryDaysMax": 7,
-      "createdAt": "2026-12-04T10:00:00Z"
-    },
-    {
-      "id": "apr-2027",
-      "slug": "april-2027-shri-radha-vallabh-mandir",
-      "sku": "EKG-2027-005",
-      "name": "अप्रैल 2027 · Shri Radha Vallabh Mandir Calendar",
-      "categorySlug": "wall-editions",
-      "categoryName": "Archival Wall Calendars",
-      "shortDescription": "श्री राधा वल्लभ मंदिर · पंचांग व राशिफल · 48 × 73 cm.",
-      "description": "Complete 14-page 2027 Wall Calendar showcasing Shri Radha Vallabh Mandir artwork with Vikram Samvat 2083–84 Panchang & Rashifal.",
-      "price": 199,
-      "compareAtPrice": 299,
-      "dimensions": "Width 48 cm · Length 73 cm",
-      "sizes": [
-        "48 × 73 cm Wall Edition"
-      ],
-      "paperQualities": [
-        "Heavy Glossy Paper (14 Pages Front & Back)"
-      ],
-      "pageCount": 14,
-      "designs": [
-        {
-          "name": "Mandir Saffron",
-          "hex": "#1E3A8A"
-        }
-      ],
-      "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32_beea687a.jpeg"
-      ],
-      "hsnCode": "4910",
-      "gstRate": 12,
-      "rating": 4.9,
-      "reviewCount": 0,
-      "stock": 120,
-      "lowStockThreshold": 20,
-      "status": "published",
-      "isFeatured": false,
-      "isBestSeller": false,
-      "isNewArrival": true,
-      "isSeasonalOffer": false,
-      "deliveryDaysMin": 4,
-      "deliveryDaysMax": 7,
-      "createdAt": "2026-12-05T10:00:00Z"
-    },
-    {
-      "id": "aug-2027",
-      "slug": "august-2027-shri-banke-bihari-mandir",
-      "sku": "EKG-2027-006",
-      "name": "अगस्त 2027 · Shri Banke Bihari Ji Mandir Calendar",
-      "categorySlug": "devotional-2027",
-      "categoryName": "2027 Devotional Calendars",
-      "shortDescription": "श्री बाँके बिहारी जी मंदिर, वृन्दावन · Heavy glossy 14-page edition.",
-      "description": "Complete 14-page 2027 Devotional Calendar featuring Shri Banke Bihari Ji Mandir, Vrindavan on 48 × 73 cm heavy glossy sheets.",
-      "price": 199,
-      "compareAtPrice": 299,
-      "dimensions": "Width 48 cm · Length 73 cm",
-      "sizes": [
-        "48 × 73 cm Wall Edition"
-      ],
-      "paperQualities": [
-        "Heavy Glossy Paper (14 Pages Front & Back)"
-      ],
-      "pageCount": 14,
-      "designs": [
-        {
-          "name": "Vrindavan Royal Blue",
-          "hex": "#1E3A8A"
-        }
-      ],
-      "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.31__2__d389405a.jpeg"
-      ],
-      "hsnCode": "4910",
-      "gstRate": 12,
-      "rating": 5,
-      "reviewCount": 0,
-      "stock": 200,
-      "lowStockThreshold": 20,
-      "status": "published",
-      "isFeatured": true,
-      "isBestSeller": true,
-      "isNewArrival": true,
-      "isSeasonalOffer": true,
-      "deliveryDaysMin": 4,
-      "deliveryDaysMax": 7,
-      "createdAt": "2026-12-06T10:00:00Z"
     }
   ],
   "reviews": [],
@@ -482,27 +253,102 @@
     "gstEnabled": true,
     "updatedAt": "2026-12-12T16:35:55.604Z"
   },
-  "orders": [],
-  "users": [],
-  "inventoryLogs": [],
-  "paymentTransactions": [
+  "orders": [
     {
-      "id": "tx-3ba86a40",
-      "orderId": null,
-      "orderNumber": null,
-      "razorpayOrderId": "order_UDRtKLfPwiLS6Y",
-      "razorpayPaymentId": "pay_test_1797583644152",
-      "amount": 199,
-      "currency": "INR",
-      "status": "captured",
-      "method": "Razorpay",
+      "id": "ord-0a1be56a-3",
+      "orderNumber": "EKG-2027-1045",
+      "userId": null,
+      "customerName": "Test User",
+      "customerEmail": "test@example.com",
+      "customerPhone": "9876543210",
+      "shippingAddress": {
+        "fullName": "Test User",
+        "phone": "9876543210",
+        "line1": "123 Main Street",
+        "line2": "",
+        "city": "Gwalior",
+        "state": "Madhya Pradesh",
+        "pinCode": "474001"
+      },
+      "billingAddress": {
+        "fullName": "Test User",
+        "phone": "9876543210",
+        "line1": "123 Main Street",
+        "line2": "",
+        "city": "Gwalior",
+        "state": "Madhya Pradesh",
+        "pinCode": "474001"
+      },
+      "customerGstin": null,
+      "items": [
+        {
+          "id": "oi-2213e27f",
+          "productId": "jan-2027",
+          "slug": "january-2027-radha-naam-edition",
+          "name": "जनवरी 2027 · Radha Naam Edition Calendar",
+          "image": "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg",
+          "unitPrice": 199,
+          "quantity": 1,
+          "selectedSize": "Standard Wall (48 × 73 cm)",
+          "selectedPaper": "300 GSM Archival Gloss",
+          "selectedDesign": "Radha Naam Saffron"
+        }
+      ],
+      "subtotal": 199,
+      "discount": 0,
+      "couponCode": null,
+      "shippingZoneName": "Madhya Pradesh (Gwalior Hub)",
+      "shippingMethodName": "MP Standard Tracked Delivery",
+      "shippingFee": 49,
+      "codFee": 30,
+      "taxableAmount": 178,
+      "gstType": "CGST+SGST",
+      "gstRate": 12,
+      "cgstAmount": 10,
+      "sgstAmount": 11,
+      "igstAmount": 0,
+      "gstAmount": 21,
+      "totalAmount": 278,
+      "paymentMethod": "Cash on Delivery",
+      "paymentStatus": "Pending COD",
+      "paymentReference": "COD-1045",
+      "gatewayOrderId": null,
+      "gatewayPaymentId": null,
+      "status": "Confirmed",
+      "trackingNumber": "EKG-TRK-1045",
+      "estimatedDelivery": "25 Dec 2026 – 30 Dec 2026",
       "refundAmount": 0,
-      "createdAt": "2026-12-18T08:47:24.138Z",
-      "updatedAt": "2026-12-18T08:47:24.155Z",
-      "errorReason": "Signature verification failed",
-      "razorpaySignature": "4aa3eff2b68848e206caab7cfa2786a624ebe54819c4435ebda94a2e0e954c40"
+      "refundStatus": "None",
+      "notes": [],
+      "timeline": [
+        {
+          "status": "Confirmed",
+          "timestamp": "2026-12-20T06:28:10.635Z",
+          "note": "Order confirmed with Cash on Delivery."
+        }
+      ],
+      "emailConfirmationSent": true,
+      "createdAt": "2026-12-20T06:28:10.635Z"
     }
   ],
+  "users": [],
+  "inventoryLogs": [
+    {
+      "id": "inv-6fb0dd52",
+      "productId": "jan-2027",
+      "sku": "EKG-2027-002",
+      "productName": "जनवरी 2027 · Radha Naam Edition Calendar",
+      "changeQty": -1,
+      "previousStock": 180,
+      "newStock": 179,
+      "reason": "order_placed",
+      "referenceId": "EKG-2027-1045",
+      "note": "Deducted for order EKG-2027-1045",
+      "actorEmail": "test@example.com",
+      "createdAt": "2026-12-20T06:28:10.636Z"
+    }
+  ],
+  "paymentTransactions": [],
   "webhookEvents": [],
   "passwordResetTokens": [],
   "contactMessages": [],
@@ -514,5 +360,5 @@
     }
   ],
   "adminCredentialHash": null,
-  "orderSequence": 1044
+  "orderSequence": 1045
 }

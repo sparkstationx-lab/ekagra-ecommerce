@@ -12,18 +12,28 @@ import {
 import {
   buildAdminAnalytics,
   buildAdminCustomers,
+  findTransactionByIdentifiers,
   getDb,
   logInventoryChange,
   persistDb,
 } from './store.ts';
-import { createRazorpayRefundOnGateway } from './razorpay.ts';
+import { createRazorpayRefund, RazorpayGatewayError } from './razorpay.ts';
 import {
+  deleteCategoryFromSupabase,
+  deleteCouponFromSupabase,
+  deleteProductFromSupabase,
+  deleteShippingZoneFromSupabase,
+  syncCategoryToSupabase,
+  syncCouponToSupabase,
+  syncGstSettingsToSupabase,
   syncOrderToSupabase,
   syncProductToSupabase,
+  syncRefundToSupabase,
+  syncShippingZoneToSupabase,
   syncTransactionToSupabase,
-  uploadProductImage,
   verifySupabaseJwt,
 } from './supabase.ts';
+import { uploadProductImage } from './uploads.ts';
 import type {
   Category,
   Coupon,
@@ -191,7 +201,7 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   // =========================================================================
-  // IMAGE UPLOAD (SUPABASE STORAGE OR LOCAL CONFINED UPLOADS)
+  // IMAGE UPLOAD (LOCAL CONFINED UPLOADS)
   // =========================================================================
 
   app.post('/api/admin/upload-image', requireAdmin, async (req, res) => {
@@ -244,6 +254,7 @@ export function registerAdminRoutes(app: Express): void {
     };
     db.categories.push(category);
     persistDb(db);
+    void syncCategoryToSupabase(category);
     res.status(201).json({ category });
   });
 
@@ -265,6 +276,7 @@ export function registerAdminRoutes(app: Express): void {
           if (p.categorySlug === oldSlug) {
             p.categorySlug = nextSlug;
             p.categoryName = cat.name;
+            void syncProductToSupabase(p);
           }
         }
       }
@@ -276,6 +288,7 @@ export function registerAdminRoutes(app: Express): void {
     }
     if (Number.isFinite(Number(displayOrder))) cat.displayOrder = Number(displayOrder);
     persistDb(db);
+    void syncCategoryToSupabase(cat);
     res.json({ category: cat });
   });
 
@@ -294,6 +307,7 @@ export function registerAdminRoutes(app: Express): void {
     }
     db.categories.splice(idx, 1);
     persistDb(db);
+    void deleteCategoryFromSupabase(cat.id);
     res.json({ deleted: true });
   });
 
@@ -382,8 +396,8 @@ export function registerAdminRoutes(app: Express): void {
       isBestSeller: Boolean(body.isBestSeller),
       isNewArrival: body.isNewArrival !== false,
       isSeasonalOffer: Boolean(body.isSeasonalOffer),
-      deliveryDaysMin: Math.max(1, Math.floor(Number(body.deliveryDaysMin) || 4)),
-      deliveryDaysMax: Math.max(1, Math.floor(Number(body.deliveryDaysMax) || 7)),
+      deliveryDaysMin: Math.max(1, Math.floor(Number(body.deliveryDaysMin) || 5)),
+      deliveryDaysMax: Math.max(1, Math.floor(Number(body.deliveryDaysMax) || 10)),
       createdAt: new Date().toISOString(),
     };
 
@@ -466,6 +480,12 @@ export function registerAdminRoutes(app: Express): void {
     if (typeof body.isBestSeller === 'boolean') product.isBestSeller = body.isBestSeller;
     if (typeof body.isNewArrival === 'boolean') product.isNewArrival = body.isNewArrival;
     if (typeof body.isSeasonalOffer === 'boolean') product.isSeasonalOffer = body.isSeasonalOffer;
+    if (Number.isFinite(Number(body.deliveryDaysMin)) && Number(body.deliveryDaysMin) >= 1) {
+      product.deliveryDaysMin = Math.floor(Number(body.deliveryDaysMin));
+    }
+    if (Number.isFinite(Number(body.deliveryDaysMax)) && Number(body.deliveryDaysMax) >= 1) {
+      product.deliveryDaysMax = Math.max(product.deliveryDaysMin, Math.floor(Number(body.deliveryDaysMax)));
+    }
 
     if (Number.isFinite(Number(body.stock)) && Number(body.stock) >= 0) {
       const nextStock = Math.floor(Number(body.stock));
@@ -534,13 +554,14 @@ export function registerAdminRoutes(app: Express): void {
       res.status(404).json({ error: 'Product not found.' });
       return;
     }
-    db.products.splice(idx, 1);
+    const [removed] = db.products.splice(idx, 1);
     persistDb(db);
+    void deleteProductFromSupabase(removed.id);
     res.json({ deleted: true });
   });
 
   // =========================================================================
-  // ORDERS MANAGEMENT, NOTES, CANCELLATIONS & RAZORPAY REFUNDS
+  // ORDERS MANAGEMENT, NOTES, CANCELLATIONS & REFUNDS
   // =========================================================================
 
   app.get('/api/admin/orders', requireAdmin, (req, res) => {
@@ -592,8 +613,13 @@ export function registerAdminRoutes(app: Express): void {
       order.paymentStatus = paymentStatus;
     }
 
-    // Automatic inventory restoration if transitioning into Cancelled
-    if (status === 'Cancelled' && previousStatus !== 'Cancelled' && previousStatus !== 'Refunded') {
+    if (
+      status === 'Cancelled' &&
+      previousStatus !== 'Cancelled' &&
+      previousStatus !== 'Refunded' &&
+      order.stockDeducted !== false &&
+      previousStatus !== 'Pending Payment'
+    ) {
       for (const item of order.items) {
         const prod = db.products.find((p) => p.id === item.productId);
         if (prod) {
@@ -609,8 +635,10 @@ export function registerAdminRoutes(app: Express): void {
             note: `Restocked from cancelled order ${order.orderNumber}`,
             actorEmail: req.adminActor?.email,
           });
+          void syncProductToSupabase(prod);
         }
       }
+      order.stockDeducted = false;
     }
 
     order.timeline.push({
@@ -670,29 +698,37 @@ export function registerAdminRoutes(app: Express): void {
       ? req.body.reason.trim().slice(0, 240)
       : 'Cancelled by store administrator';
 
+    const previousStatus = order.status;
     order.status = 'Cancelled';
-    for (const item of order.items) {
-      const prod = db.products.find((p) => p.id === item.productId);
-      if (prod) {
-        const prev = prod.stock;
-        prod.stock += item.quantity;
-        logInventoryChange(db, {
-          product: prod,
-          changeQty: item.quantity,
-          previousStock: prev,
-          newStock: prod.stock,
-          reason: 'order_cancelled',
-          referenceId: order.orderNumber,
-          note: `Auto-restock on order cancellation (${reason})`,
-          actorEmail: req.adminActor?.email,
-        });
+    if (previousStatus !== 'Pending Payment' && order.stockDeducted !== false) {
+      for (const item of order.items) {
+        const prod = db.products.find((p) => p.id === item.productId);
+        if (prod) {
+          const prev = prod.stock;
+          prod.stock += item.quantity;
+          logInventoryChange(db, {
+            product: prod,
+            changeQty: item.quantity,
+            previousStock: prev,
+            newStock: prod.stock,
+            reason: 'order_cancelled',
+            referenceId: order.orderNumber,
+            note: `Auto-restock on order cancellation (${reason})`,
+            actorEmail: req.adminActor?.email,
+          });
+          void syncProductToSupabase(prod);
+        }
       }
+      order.stockDeducted = false;
     }
 
     order.timeline.push({
       status: 'Cancelled',
       timestamp: new Date().toISOString(),
-      note: `Order cancelled: ${reason}. Inventory restored.`,
+      note:
+        previousStatus !== 'Pending Payment'
+          ? `Order cancelled: ${reason}. Inventory restored.`
+          : `Unpaid order cancelled: ${reason}.`,
     });
 
     persistDb(db);
@@ -726,89 +762,117 @@ export function registerAdminRoutes(app: Express): void {
     const reason =
       typeof req.body?.reason === 'string' && req.body.reason.trim()
         ? req.body.reason.trim().slice(0, 240)
-        : 'Customer refund processed';
+        : 'Customer refund recorded';
     const restockItems = req.body?.restockItems !== false;
 
-    try {
-      const gatewayRefund = await createRazorpayRefundOnGateway({
-        razorpayPaymentId: order.razorpayPaymentId || order.paymentReference,
-        amountInRupees: refundAmount,
-        reason,
-      });
+    const tx = findTransactionByIdentifiers(db, {
+      internalOrderId: order.id,
+      orderNumber: order.orderNumber,
+      gatewayOrderId: order.gatewayOrderId,
+      gatewayPaymentId: order.gatewayPaymentId,
+    });
 
-      const totalRefundedNow = alreadyRefunded + refundAmount;
-      const isFullRefund = totalRefundedNow >= order.totalAmount;
+    const gatewayPayId = (order.gatewayPaymentId || tx?.gatewayPaymentId || '').trim();
+    let refundId = `rfnd_${crypto.randomBytes(6).toString('hex')}`;
+    let refundGatewayStatus = 'recorded';
 
-      order.refundAmount = totalRefundedNow;
-      order.refundStatus = isFullRefund ? 'Full' : 'Partial';
-      order.paymentStatus = isFullRefund ? 'Refunded' : 'Partially Refunded';
-      if (isFullRefund) {
-        const wasCancelled = order.status === 'Cancelled';
-        order.status = 'Refunded';
-        if (restockItems && !wasCancelled) {
-          for (const item of order.items) {
-            const prod = db.products.find((p) => p.id === item.productId);
-            if (prod) {
-              const prev = prod.stock;
-              prod.stock += item.quantity;
-              logInventoryChange(db, {
-                product: prod,
-                changeQty: item.quantity,
-                previousStock: prev,
-                newStock: prod.stock,
-                reason: 'order_refunded',
-                referenceId: order.orderNumber,
-                note: `Restocked on full refund (${gatewayRefund.refundId})`,
-                actorEmail: req.adminActor?.email,
-              });
-            }
+    if (gatewayPayId.startsWith('pay_')) {
+      try {
+        const gwRefund = await createRazorpayRefund({
+          razorpayPaymentId: gatewayPayId,
+          amountInRupees: refundAmount,
+          reason,
+        });
+        refundId = gwRefund.refundId;
+        refundGatewayStatus = gwRefund.status;
+      } catch (err) {
+        const status = err instanceof RazorpayGatewayError ? err.statusCode : 502;
+        res.status(status).json({
+          error: err instanceof Error ? err.message : 'Unable to process Razorpay refund.',
+        });
+        return;
+      }
+    }
+
+    const totalRefundedNow = alreadyRefunded + refundAmount;
+    const isFullRefund = totalRefundedNow >= order.totalAmount;
+
+    order.refundAmount = totalRefundedNow;
+    order.refundStatus = isFullRefund ? 'Full' : 'Partial';
+    order.paymentStatus = isFullRefund ? 'Refunded' : 'Partially Refunded';
+    if (isFullRefund) {
+      const wasCancelled = order.status === 'Cancelled';
+      order.status = 'Refunded';
+      if (restockItems && !wasCancelled && order.stockDeducted !== false) {
+        for (const item of order.items) {
+          const prod = db.products.find((p) => p.id === item.productId);
+          if (prod) {
+            const prev = prod.stock;
+            prod.stock += item.quantity;
+            logInventoryChange(db, {
+              product: prod,
+              changeQty: item.quantity,
+              previousStock: prev,
+              newStock: prod.stock,
+              reason: 'order_refunded',
+              referenceId: order.orderNumber,
+              note: `Restocked on full refund (${refundId})`,
+              actorEmail: req.adminActor?.email,
+            });
+            void syncProductToSupabase(prod);
           }
         }
+        order.stockDeducted = false;
       }
-
-      const nowIso = new Date().toISOString();
-      order.timeline.push({
-        status: isFullRefund ? 'Refunded' : 'Partially Refunded',
-        timestamp: nowIso,
-        note: `Refund of ₹${refundAmount.toLocaleString('en-IN')} processed (${gatewayRefund.refundId}). Reason: ${reason}`,
-      });
-
-      // Update or record payment transaction
-      const tx = db.paymentTransactions.find(
-        (t) => t.orderId === order.id || (order.razorpayOrderId && t.razorpayOrderId === order.razorpayOrderId),
-      );
-      if (tx) {
-        tx.refundId = gatewayRefund.refundId;
-        tx.refundAmount = totalRefundedNow;
-        tx.status = isFullRefund ? 'refunded' : 'partially_refunded';
-        tx.updatedAt = nowIso;
-        void syncTransactionToSupabase(tx);
-      } else {
-        const newTx = {
-          id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          razorpayOrderId: order.razorpayOrderId || `ord_${order.orderNumber}`,
-          razorpayPaymentId: order.razorpayPaymentId || order.paymentReference,
-          amount: order.totalAmount,
-          currency: 'INR',
-          status: (isFullRefund ? 'refunded' : 'partially_refunded') as 'refunded' | 'partially_refunded',
-          method: order.paymentMethod,
-          refundId: gatewayRefund.refundId,
-          refundAmount: totalRefundedNow,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        db.paymentTransactions.unshift(newTx);
-        void syncTransactionToSupabase(newTx);
-      }
-
-      persistDb(db);
-      void syncOrderToSupabase(order);
-      res.json({ order, refund: gatewayRefund });
-    } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Refund processing failed.' });
     }
+
+    const nowIso = new Date().toISOString();
+    order.timeline.push({
+      status: isFullRefund ? 'Refunded' : 'Partially Refunded',
+      timestamp: nowIso,
+      note: `Refund of ₹${refundAmount.toLocaleString('en-IN')} (${refundId}) ${refundGatewayStatus}. Reason: ${reason}`,
+    });
+
+    let syncedTx = tx;
+    if (syncedTx) {
+      syncedTx.refundId = refundId;
+      syncedTx.refundAmount = totalRefundedNow;
+      syncedTx.status = isFullRefund ? 'refunded' : 'partially_refunded';
+      syncedTx.updatedAt = nowIso;
+    } else {
+      syncedTx = {
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        gatewayOrderId: order.gatewayOrderId || `ord_${order.orderNumber}`,
+        gatewayPaymentId: gatewayPayId || order.paymentReference,
+        amount: order.totalAmount,
+        currency: 'INR',
+        status: isFullRefund ? 'refunded' : 'partially_refunded',
+        method: order.paymentMethod,
+        refundId,
+        refundAmount: totalRefundedNow,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.paymentTransactions.unshift(syncedTx);
+    }
+
+    persistDb(db);
+    void syncOrderToSupabase(order);
+    void syncTransactionToSupabase(syncedTx);
+    void syncRefundToSupabase({
+      orderId: order.id,
+      paymentTransactionId: syncedTx.id,
+      gatewayRefundId: refundId,
+      gatewayPaymentId: gatewayPayId || order.paymentReference,
+      amount: refundAmount,
+      status: refundGatewayStatus === 'pending' ? 'pending' : 'processed',
+      reason,
+      initiatedByEmail: req.adminActor?.email || 'admin',
+    });
+
+    res.json({ order, refund: { refundId, amount: refundAmount, status: refundGatewayStatus } });
   });
 
   // =========================================================================
@@ -856,6 +920,7 @@ export function registerAdminRoutes(app: Express): void {
     };
     db.coupons.unshift(coupon);
     persistDb(db);
+    void syncCouponToSupabase(coupon);
     res.status(201).json({ coupon });
   });
 
@@ -884,6 +949,7 @@ export function registerAdminRoutes(app: Express): void {
     if (typeof body.active === 'boolean') coupon.active = body.active;
     if (typeof body.expiresAt === 'string') coupon.expiresAt = body.expiresAt.trim();
     persistDb(db);
+    void syncCouponToSupabase(coupon);
     res.json({ coupon });
   });
 
@@ -894,8 +960,9 @@ export function registerAdminRoutes(app: Express): void {
       res.status(404).json({ error: 'Coupon not found.' });
       return;
     }
-    db.coupons.splice(idx, 1);
+    const [removed] = db.coupons.splice(idx, 1);
     persistDb(db);
+    void deleteCouponFromSupabase(removed.id);
     res.json({ deleted: true });
   });
 
@@ -956,6 +1023,7 @@ export function registerAdminRoutes(app: Express): void {
 
     db.shippingZones.push(zone);
     persistDb(db);
+    void syncShippingZoneToSupabase(zone);
     res.status(201).json({ zone });
   });
 
@@ -1001,6 +1069,7 @@ export function registerAdminRoutes(app: Express): void {
       }));
     }
     persistDb(db);
+    void syncShippingZoneToSupabase(zone);
     res.json({ zone });
   });
 
@@ -1015,8 +1084,9 @@ export function registerAdminRoutes(app: Express): void {
       res.status(404).json({ error: 'Shipping zone not found.' });
       return;
     }
-    db.shippingZones.splice(idx, 1);
+    const [removed] = db.shippingZones.splice(idx, 1);
     persistDb(db);
+    void deleteShippingZoneFromSupabase(removed.id);
     res.json({ deleted: true });
   });
 
@@ -1052,6 +1122,7 @@ export function registerAdminRoutes(app: Express): void {
     if (typeof gstEnabled === 'boolean') db.gstSettings.gstEnabled = gstEnabled;
     db.gstSettings.updatedAt = new Date().toISOString();
     persistDb(db);
+    void syncGstSettingsToSupabase(db.gstSettings);
     res.json({ gstSettings: db.gstSettings });
   });
 

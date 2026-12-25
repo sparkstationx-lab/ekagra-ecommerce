@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, MessageCircle, Minus, Plus } from 'lucide-react';
 import type { ShowcaseEditionItem } from './ProductEditionGallery';
 import { EkagraLogo } from './EkagraLogo';
+import { apiRequest } from '../lib/api';
 
 const WHATSAPP_NUMBER = '918770636787';
 
@@ -63,6 +64,18 @@ export function PurchaseFormPage({ edition, quantity, onBack }: PurchaseFormPage
       setError('Please enter a valid 10-digit phone number.');
       return;
     }
+
+    // Record QR purchase inquiry server-side so Admin desk has full visibility
+    apiRequest('/api/contact', {
+      method: 'POST',
+      body: {
+        name: name.trim(),
+        email: 'qr-order@ekagra.in',
+        phone: cleanPhone,
+        subject: 'QR Scan Purchase Request',
+        message: `Product: ${productTitle} | Qty: ${parsedQuantity} | Total: ₹${totalAmount} | Address: ${address.trim()}`,
+      },
+    }).catch(() => {});
 
     const waUrl = buildWhatsAppUrl();
     setSubmittedUrl(waUrl);

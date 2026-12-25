@@ -24,15 +24,19 @@ import {
 import type {
   Address,
   CartItem,
+  Coupon,
+  GstSettings,
   Order,
   OrderStatus,
   PaymentMethod,
+  ShippingZone,
   UserProfile,
 } from '../types';
 import { INDIAN_STATES, downloadOrderInvoiceHtml, formatINR } from '../lib/format';
 import {
   FRONTEND_COUPONS,
   calculateFrontendCheckout,
+  createFrontendOrderObject,
   formatEstimatedDeliveryWindow,
   loadFrontendAddresses,
   loadFrontendCustomer,
@@ -44,13 +48,16 @@ import {
 } from '../lib/frontendStore';
 import { CalendarVisual } from './CalendarVisual';
 import { EkagraLogo } from './EkagraLogo';
-import { apiRequest } from '../lib/api';
+import { ApiError, apiRequest } from '../lib/api';
 import { loadRazorpayCheckoutScript } from '../lib/razorpayClient';
 
 interface CheckoutViewProps {
   items: CartItem[];
   user: UserProfile | null;
   authToken: string | null;
+  coupons?: Coupon[];
+  shippingZones?: ShippingZone[];
+  gstSettings?: GstSettings | null;
   onUpdateQty?: (itemId: string, delta: number) => void;
   onRemoveItem?: (itemId: string) => void;
   onOrderSuccess: (order: Order) => void;
@@ -160,6 +167,9 @@ export function CheckoutView({
   items,
   user,
   authToken,
+  coupons,
+  shippingZones,
+  gstSettings,
   onUpdateQty,
   onRemoveItem,
   onOrderSuccess,
@@ -225,6 +235,7 @@ export function CheckoutView({
   const [selectedBank, setSelectedBank] = useState(BANKS[0]);
 
   const [processingPayment, setProcessingPayment] = useState(false);
+  const [pendingOnlineOrderId, setPendingOnlineOrderId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [paymentFailedNotice, setPaymentFailedNotice] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
@@ -239,14 +250,17 @@ export function CheckoutView({
         shippingPinCode: pinCode,
         shippingMethodId: shippingMethodId || undefined,
         paymentMethod,
+        coupons,
+        shippingZones,
+        gstSettings: gstSettings || undefined,
       }),
-    [items, appliedCoupon, stateName, pinCode, shippingMethodId, paymentMethod],
+    [items, appliedCoupon, stateName, pinCode, shippingMethodId, paymentMethod, coupons, shippingZones, gstSettings],
   );
 
   // Sync shippingMethodId when state/PIN switches zones
   useEffect(() => {
     if (
-      summary.selectedShippingMethod &&
+      summary.selectedShippingMethod?.id &&
       summary.selectedShippingMethod.id !== shippingMethodId
     ) {
       setShippingMethodId(summary.selectedShippingMethod.id);
@@ -256,18 +270,44 @@ export function CheckoutView({
   // Keep applied coupon synced if cart quantities change
   useEffect(() => {
     if (!appliedCoupon) return;
-    const recheck = validateFrontendCoupon(appliedCoupon.code, summary.subtotal);
+    const recheck = validateFrontendCoupon(appliedCoupon.code, summary.subtotal, coupons);
     if (!recheck.valid) {
       setAppliedCoupon(null);
       setCouponError(recheck.error);
     } else if (recheck.discount !== appliedCoupon.discount) {
       setAppliedCoupon({ code: recheck.coupon.code, discount: recheck.discount });
     }
-  }, [summary.subtotal, appliedCoupon]);
+  }, [summary.subtotal, appliedCoupon, coupons]);
 
-  const applyCouponCode = (codeToTry: string) => {
+  const applyCouponCode = async (codeToTry: string) => {
     setCouponError('');
-    const result = validateFrontendCoupon(codeToTry, summary.subtotal);
+    const normalized = codeToTry.trim().toUpperCase();
+    if (!normalized) {
+      setAppliedCoupon(null);
+      setCouponError('Please enter a coupon code.');
+      return;
+    }
+
+    try {
+      const serverRes = await apiRequest<{ coupon: Coupon; discount: number }>(
+        '/api/coupons/validate',
+        {
+          method: 'POST',
+          body: { code: normalized, subtotal: summary.subtotal },
+        },
+      );
+      setAppliedCoupon({ code: serverRes.coupon.code, discount: serverRes.discount });
+      setCouponInput(serverRes.coupon.code);
+      return;
+    } catch (err) {
+      if (!(err instanceof ApiError && err.isUnreachable)) {
+        setAppliedCoupon(null);
+        setCouponError(err instanceof Error ? err.message : 'Invalid coupon code.');
+        return;
+      }
+    }
+
+    const result = validateFrontendCoupon(normalized, summary.subtotal, coupons);
     if (!result.valid) {
       setAppliedCoupon(null);
       setCouponError(result.error);
@@ -369,14 +409,9 @@ export function CheckoutView({
     return { shippingAddress, billingAddress };
   };
 
-  const persistServerOrder = async (options: {
+  const persistServerOrder = async (opts?: {
     pendingOnlinePayment?: boolean;
-    internalOrderId?: string;
-    paymentDetails?: {
-      razorpayOrderId: string;
-      razorpayPaymentId: string;
-      razorpaySignature: string;
-    };
+    internalOrderId?: string | null;
   }): Promise<Order> => {
     const { shippingAddress, billingAddress } = buildCheckoutAddresses();
     const res = await apiRequest<{ order: Order }>('/api/orders', {
@@ -393,15 +428,26 @@ export function CheckoutView({
         items,
         couponCode: appliedCoupon?.code || null,
         paymentMethod,
-        ...options,
+        ...(opts?.pendingOnlinePayment ? { pendingOnlinePayment: true } : {}),
+        ...(opts?.internalOrderId ? { internalOrderId: opts.internalOrderId } : {}),
       },
     });
+    if (!res?.order?.id) {
+      throw new ApiError('Server did not return a valid order record.', {
+        status: 502,
+        isUnreachable: true,
+      });
+    }
     return res.order;
   };
 
   const completeConfirmedOrder = (order: Order): Order => {
+    if (!order || !order.id) {
+      throw new Error('Unable to finalize order confirmation.');
+    }
     saveFrontendOrder(order);
     setProcessingPayment(false);
+    setPendingOnlineOrderId(null);
     setWhatsappRedirected(false);
     setCompletedOrder(order);
     onOrderSuccess(order);
@@ -426,7 +472,32 @@ export function CheckoutView({
     if (paymentMethod === 'Cash on Delivery') {
       setProcessingPayment(true);
       try {
-        const codOrder = await persistServerOrder({});
+        let codOrder: Order;
+        try {
+          codOrder = await persistServerOrder();
+        } catch (serverErr) {
+          if (serverErr instanceof ApiError && serverErr.isUnreachable) {
+            const { shippingAddress, billingAddress } = buildCheckoutAddresses();
+            const codRef = `COD-${Date.now().toString().slice(-6)}`;
+            codOrder = createFrontendOrderObject({
+              items,
+              customerName: customerName.trim(),
+              customerEmail: customerEmail.trim(),
+              customerPhone: customerPhone.trim(),
+              shippingAddress,
+              billingAddress,
+              customerGstin: customerGstin.trim() || null,
+              couponCode: appliedCoupon?.code || null,
+              paymentMethod: 'Cash on Delivery',
+              paymentReference: codRef,
+              gatewayOrderId: null,
+              paymentChannelLabel: 'Cash on Delivery',
+              summary,
+            });
+          } else {
+            throw serverErr;
+          }
+        }
         completeConfirmedOrder(codOrder);
         redirectToWhatsAppOrder(codOrder);
         setWhatsappRedirected(true);
@@ -450,70 +521,70 @@ export function CheckoutView({
 
     setProcessingPayment(true);
     try {
-      const scriptReady = await loadRazorpayCheckoutScript();
-      if (!scriptReady || !window.Razorpay) {
-        throw new Error('Unable to load Razorpay Checkout. Check your internet connection and retry.');
+      const payConfig = await apiRequest<{
+        configured: boolean;
+        webhookConfigured?: boolean;
+        keyId: string | null;
+      }>('/api/payments/config');
+
+      if (!payConfig.configured || !payConfig.keyId) {
+        setProcessingPayment(false);
+        setPaymentFailedNotice(
+          'Online payments are not active yet because Razorpay server credentials are not configured. You can switch to Cash on Delivery (COD) below.',
+        );
+        return;
       }
 
-      // Persist order server-side prior to opening Razorpay Checkout so webhooks can always reconcile
-      const pendingOrder = await persistServerOrder({ pendingOnlinePayment: true });
-      const serverAmountPaise = Math.round(pendingOrder.totalAmount * 100);
+      const scriptReady = await loadRazorpayCheckoutScript();
+      if (!scriptReady || !window.Razorpay) {
+        throw new Error('Unable to load Razorpay Checkout. Check your network connection and retry.');
+      }
 
-      const orderRes = await apiRequest<{
+      const pendingOrder = await persistServerOrder({
+        pendingOnlinePayment: true,
+        internalOrderId: pendingOnlineOrderId,
+      });
+      setPendingOnlineOrderId(pendingOrder.id);
+
+      const rzpOrder = await apiRequest<{
         order_id: string;
         amount: number;
         currency: string;
+        key_id: string | null;
       }>('/api/create-order', {
         method: 'POST',
-        token: authToken,
         body: {
-          amount: serverAmountPaise >= 100 ? serverAmountPaise : amountPaise,
+          amount: Math.round(pendingOrder.totalAmount * 100),
           currency: 'INR',
           receipt: pendingOrder.orderNumber,
           internal_order_id: pendingOrder.id,
           order_number: pendingOrder.orderNumber,
           notes: {
-            internal_order_id: pendingOrder.id,
-            order_number: pendingOrder.orderNumber,
             customer_name: customerName.trim(),
-            pin_code: pinCode.trim(),
-            payment_preference: paymentMethod,
+            customer_email: customerEmail.trim(),
+            payment_method: paymentMethod,
+            ...(paymentMethod === 'Net Banking' ? { selected_bank: selectedBank } : {}),
+            ...(upiId.trim() ? { upi_id: upiId.trim() } : {}),
           },
         },
       });
 
-      let keyId = '';
-      try {
-        const cfg = await apiRequest<{ razorpayKeyId?: string | null }>('/api/payments/config');
-        keyId = (cfg.razorpayKeyId || '').trim();
-      } catch {
-        // fallback to build-time public key
-      }
-      if (!keyId) {
-        keyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
-      }
-      if (!keyId) {
-        throw new Error('Razorpay public key is missing. Configure RAZORPAY_KEY_ID / VITE_RAZORPAY_KEY_ID.');
-      }
-
+      const checkoutKey = rzpOrder.key_id || payConfig.keyId;
       const rzp = new window.Razorpay({
-        key: keyId,
-        amount: orderRes.amount,
-        currency: orderRes.currency,
+        key: checkoutKey,
+        amount: rzpOrder.amount,
+        currency: rzpOrder.currency || 'INR',
         name: 'Ekagra',
-        description: 'जनवरी 2027 · Radha Naam Wall Calendar',
-        order_id: orderRes.order_id,
+        description: `Order ${pendingOrder.orderNumber} · जनवरी 2027 Radha Naam Calendar`,
+        order_id: rzpOrder.order_id,
         prefill: {
           name: customerName.trim(),
           email: customerEmail.trim(),
-          contact: customerPhone.trim(),
+          contact: `+91${customerPhone.trim()}`,
         },
         notes: {
           internal_order_id: pendingOrder.id,
           order_number: pendingOrder.orderNumber,
-          customer_name: customerName.trim(),
-          shipping_city: city.trim(),
-          pin_code: pinCode.trim(),
         },
         theme: {
           color: '#1E3A8A',
@@ -524,10 +595,9 @@ export function CheckoutView({
               verified: boolean;
               razorpay_order_id: string;
               razorpay_payment_id: string;
-              order?: Order | null;
+              order: Order | null;
             }>('/api/verify-payment', {
               method: 'POST',
-              token: authToken,
               body: {
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_order_id: response.razorpay_order_id,
@@ -538,28 +608,24 @@ export function CheckoutView({
             });
 
             if (!verifyRes.verified) {
-              throw new Error('Payment signature verification failed. Order was not marked as paid.');
+              throw new Error('Payment signature verification failed. Please contact support.');
             }
 
-            const confirmedOrder =
-              verifyRes.order && verifyRes.order.paymentStatus === 'Paid'
-                ? verifyRes.order
-                : await persistServerOrder({
-                    internalOrderId: pendingOrder.id,
-                    paymentDetails: {
-                      razorpayOrderId: response.razorpay_order_id,
-                      razorpayPaymentId: response.razorpay_payment_id,
-                      razorpaySignature: response.razorpay_signature,
-                    },
-                  });
+            const confirmedOrder: Order = verifyRes.order || {
+              ...pendingOrder,
+              status: 'Confirmed',
+              paymentStatus: 'Paid',
+              paymentReference: response.razorpay_payment_id,
+              gatewayOrderId: response.razorpay_order_id,
+            };
 
             completeConfirmedOrder(confirmedOrder);
           } catch (verifyErr) {
             setProcessingPayment(false);
-            setPaymentFailedNotice(
+            setError(
               verifyErr instanceof Error
                 ? verifyErr.message
-                : 'Payment signature verification failed. Please contact support.',
+                : 'Payment verification failed. Please check My Orders or contact Ekagra support.',
             );
           }
         },
@@ -567,36 +633,39 @@ export function CheckoutView({
           ondismiss: () => {
             setProcessingPayment(false);
             setPaymentFailedNotice(
-              'Payment window closed before completion. Your cart and delivery details are still saved.',
+              'Razorpay payment window was closed before completing payment. You can retry or switch to Cash on Delivery (COD).',
             );
           },
+          escape: true,
+          confirm_close: true,
         },
       });
 
-      rzp.on('payment.failed', (failureResp) => {
+      rzp.on('payment.failed', (failure) => {
         const reason =
-          failureResp?.error?.description ||
-          failureResp?.error?.reason ||
-          'Payment failed at Razorpay gateway. Please retry.';
-        setProcessingPayment(false);
-        setPaymentFailedNotice(reason);
-        void apiRequest('/api/payments/razorpay/failed', {
+          failure.error?.description ||
+          failure.error?.reason ||
+          'Payment declined or failed in Razorpay Checkout.';
+        const failedOrderId = failure.error?.metadata?.order_id || rzpOrder.order_id;
+        const failedPaymentId = failure.error?.metadata?.payment_id || null;
+        void apiRequest('/api/payments/failed', {
           method: 'POST',
-          token: authToken,
           body: {
-            razorpayOrderId: failureResp?.error?.metadata?.order_id || orderRes.order_id,
-            razorpayPaymentId: failureResp?.error?.metadata?.payment_id || null,
+            gatewayOrderId: failedOrderId,
+            gatewayPaymentId: failedPaymentId,
             internalOrderId: pendingOrder.id,
             orderNumber: pendingOrder.orderNumber,
             reason,
           },
-        }).catch(() => undefined);
+        }).catch(() => {});
+        setProcessingPayment(false);
+        setPaymentFailedNotice(`Payment failed: ${reason}. Please try again or use another method.`);
       });
 
       rzp.open();
     } catch (err) {
       setProcessingPayment(false);
-      setError(err instanceof Error ? err.message : 'Unable to start Razorpay Checkout.');
+      setError(err instanceof Error ? err.message : 'Unable to start Razorpay payment. Please retry.');
     }
   };
 
@@ -1292,7 +1361,7 @@ export function CheckoutView({
 
                   <div className="space-y-2.5">
                     {summary.availableShippingMethods.map((m) => {
-                      const active = summary.selectedShippingMethod.id === m.id;
+                      const active = summary.selectedShippingMethod?.id === m.id;
                       const eta = formatEstimatedDeliveryWindow(
                         m.estimatedDaysMin,
                         m.estimatedDaysMax,
@@ -1547,7 +1616,7 @@ export function CheckoutView({
                       className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
                     />
                     <p className="text-[11px] text-[#71717A]">
-                      Clicking Pay opens Razorpay Standard Checkout to complete your UPI QR or app approval.
+                      Clicking Pay opens the secure online payment gateway to complete your UPI QR or app approval.
                     </p>
                   </div>
                 )}
@@ -1555,10 +1624,10 @@ export function CheckoutView({
                 {paymentMethod === 'Card' && (
                   <div className="p-4 bg-[#FAFAF9] border border-[#E4E4E7] rounded-md text-xs text-[#52525B] space-y-1">
                     <p className="font-semibold text-[#18181B]">
-                      RuPay · Visa · Mastercard via Razorpay Checkout
+                      RuPay · Visa · Mastercard via Secure Online Gateway
                     </p>
                     <p>
-                      Click below to open Razorpay Checkout and authorize your card securely.
+                      Click below to open the secure payment gateway and authorize your card.
                     </p>
                   </div>
                 )}
@@ -1755,17 +1824,19 @@ export function CheckoutView({
 
             {!appliedCoupon && (
               <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {FRONTEND_COUPONS.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => applyCouponCode(c.code)}
-                    title={c.description}
-                    className="px-2.5 py-1 text-[11px] font-mono bg-[#F4F4F5] hover:bg-[#E4E4E7] text-[#18181B] rounded transition-colors"
-                  >
-                    {c.code}
-                  </button>
-                ))}
+                {(coupons && coupons.length > 0 ? coupons : FRONTEND_COUPONS)
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => applyCouponCode(c.code)}
+                      title={c.description}
+                      className="px-2.5 py-1 text-[11px] font-mono bg-[#F4F4F5] hover:bg-[#E4E4E7] text-[#18181B] rounded transition-colors"
+                    >
+                      {c.code}
+                    </button>
+                  ))}
               </div>
             )}
           </div>
@@ -1813,13 +1884,13 @@ export function CheckoutView({
               {summary.gst.gstType === 'CGST+SGST' ? (
                 <>
                   <div className="flex justify-between">
-                    <span>CGST (6.0% · Intra-state incl.)</span>
+                    <span>CGST ({(summary.gst.gstRate / 2).toFixed(1)}% · Intra-state incl.)</span>
                     <span className="font-mono tabular-nums">
                       {formatINR(summary.gst.cgstAmount)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>SGST (6.0% · Intra-state incl.)</span>
+                    <span>SGST ({(summary.gst.gstRate / 2).toFixed(1)}% · Intra-state incl.)</span>
                     <span className="font-mono tabular-nums">
                       {formatINR(summary.gst.sgstAmount)}
                     </span>
@@ -1827,7 +1898,7 @@ export function CheckoutView({
                 </>
               ) : (
                 <div className="flex justify-between">
-                  <span>IGST (12.0% · Inter-state incl.)</span>
+                  <span>IGST ({summary.gst.gstRate.toFixed(1)}% · Inter-state incl.)</span>
                   <span className="font-mono tabular-nums">
                     {formatINR(summary.gst.igstAmount)}
                   </span>

@@ -237,7 +237,8 @@ export function CalendarVisual({
   const [imgError, setImgError] = useState(false);
 
   if (imageUrl && !imgError) {
-    const isUploadedSheet = imageUrl.startsWith('/assets/aistudio/');
+    const isLegacyWhatsAppSheet =
+      imageUrl === '/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg';
     return (
       <img
         src={imageUrl}
@@ -245,9 +246,13 @@ export function CalendarVisual({
         referrerPolicy="no-referrer"
         loading="lazy"
         onError={() => setImgError(true)}
-        className={`w-full h-full object-cover ${isUploadedSheet ? 'scale-[2.25]' : ''} ${className}`}
+        className={
+          isLegacyWhatsAppSheet
+            ? `w-full h-full object-cover scale-[2.25] ${className}`
+            : `w-full h-full object-contain bg-[#F7F2E8] ${className}`
+        }
         style={
-          isUploadedSheet
+          isLegacyWhatsAppSheet
             ? { objectPosition: '49.5% 58%', transformOrigin: '49.5% 58%' }
             : undefined
         }

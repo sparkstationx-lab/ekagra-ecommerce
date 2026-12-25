@@ -16,8 +16,8 @@ import {
   calculateFrontendCheckout,
   formatEstimatedDeliveryWindow,
 } from '../lib/frontendStore';
-import { apiRequest } from '../lib/api';
-import { CalendarVisual } from './CalendarVisual';
+import { ApiError, apiRequest } from '../lib/api';
+import { CalendarSlider, resolveCalendarSlides } from './CalendarSlider';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -56,7 +56,6 @@ export function ProductDetailView({
   onToggleWishlist,
   onProductUpdated,
 }: ProductDetailViewProps) {
-  const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [selectedSize, setSelectedSize] = useState(product.sizes[0] || product.dimensions);
   const [selectedPaper, setSelectedPaper] = useState(product.paperQualities[0] || '300 GSM Archival Matte');
   const [selectedDesign, setSelectedDesign] = useState(product.designs[0]?.name || 'Standard');
@@ -81,7 +80,6 @@ export function ProductDetailView({
   const [revMessage, setRevMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedImageIdx(0);
     setSelectedSize(product.sizes[0] || product.dimensions);
     setSelectedPaper(product.paperQualities[0] || '300 GSM Archival Matte');
     setSelectedDesign(product.designs[0]?.name || 'Standard');
@@ -125,33 +123,50 @@ export function ProductDetailView({
       setPinError('Enter a valid 6-digit Indian PIN code (e.g. 474001).');
       return;
     }
-    const estimate = calculateFrontendCheckout({
-      items: [
-        {
-          id: product.id,
-          productId: product.id,
-          slug: product.slug,
-          name: product.name,
-          unitPrice: product.price,
-          quantity,
-          selectedSize,
-          selectedPaper,
-          selectedDesign,
-        },
-      ],
-      shippingState: '',
-      shippingPinCode: cleaned,
-      paymentMethod: 'UPI',
-    });
-    const stdMethod = estimate.selectedShippingMethod;
-    setPinEstimate({
-      estimatedRange: formatEstimatedDeliveryWindow(
-        stdMethod.estimatedDaysMin,
-        stdMethod.estimatedDaysMax,
-      ),
-      zone: estimate.shippingZone.name,
-      codAvailable: stdMethod.codEnabled,
-    });
+    try {
+      const live = await apiRequest<{
+        estimatedRange: string;
+        zone: string;
+        codAvailable: boolean;
+      }>(`/api/shipping/estimate?pin=${encodeURIComponent(cleaned)}`);
+      setPinEstimate({
+        estimatedRange: live.estimatedRange,
+        zone: live.zone,
+        codAvailable: live.codAvailable,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && !err.isUnreachable) {
+        setPinError(err.message);
+        return;
+      }
+      const estimate = calculateFrontendCheckout({
+        items: [
+          {
+            id: product.id,
+            productId: product.id,
+            slug: product.slug,
+            name: product.name,
+            unitPrice: product.price,
+            quantity,
+            selectedSize,
+            selectedPaper,
+            selectedDesign,
+          },
+        ],
+        shippingState: '',
+        shippingPinCode: cleaned,
+        paymentMethod: 'UPI',
+      });
+      const stdMethod = estimate.selectedShippingMethod;
+      setPinEstimate({
+        estimatedRange: formatEstimatedDeliveryWindow(
+          stdMethod.estimatedDaysMin,
+          stdMethod.estimatedDaysMax,
+        ),
+        zone: estimate.shippingZone.name,
+        codAvailable: stdMethod.codEnabled,
+      });
+    }
   };
 
   const handleReviewSubmit = async (e: React.FormEvent) => {
@@ -178,25 +193,29 @@ export function ProductDetailView({
       setRevTitle('');
       setRevComment('');
       setRevMessage('Thank you! Your review has been published.');
-    } catch {
-      const localRev: Review = {
-        id: `rev-${Date.now()}`,
-        productId: product.id,
-        productName: product.name,
-        userName: revName.trim() || 'Verified Buyer',
-        userCity: revCity.trim() || undefined,
-        rating: revRating,
-        title: revTitle.trim() || 'Great 2027 Calendar',
-        comment: revComment.trim(),
-        verifiedPurchase: true,
-        status: 'approved',
-        createdAt: new Date().toISOString(),
-      };
-      setReviews((prev) => [localRev, ...prev]);
-      onProductUpdated({ ...product, reviewCount: product.reviewCount + 1 });
-      setRevTitle('');
-      setRevComment('');
-      setRevMessage('Thank you! Your review has been published.');
+    } catch (err) {
+      if (err instanceof ApiError && !err.isUnreachable) {
+        setRevMessage(err.message);
+      } else {
+        const localRev: Review = {
+          id: `rev-${Date.now()}`,
+          productId: product.id,
+          productName: product.name,
+          userName: revName.trim() || 'Verified Buyer',
+          userCity: revCity.trim() || undefined,
+          rating: revRating,
+          title: revTitle.trim() || 'Great 2027 Calendar',
+          comment: revComment.trim(),
+          verifiedPurchase: true,
+          status: 'approved',
+          createdAt: new Date().toISOString(),
+        };
+        setReviews((prev) => [localRev, ...prev]);
+        onProductUpdated({ ...product, reviewCount: product.reviewCount + 1 });
+        setRevTitle('');
+        setRevComment('');
+        setRevMessage('Thank you! Your review has been published.');
+      }
     } finally {
       setRevSubmitting(false);
     }
@@ -215,32 +234,16 @@ export function ProductDetailView({
 
       {/* Contiguous 2-Column Product Detail Module */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-        {/* Left: High-res Gallery & Specifications */}
+        {/* Left: Interactive 14-Page Calendar Slider & Specifications */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="aspect-[4/3] rounded-lg overflow-hidden bg-[#EFEFF1] border border-[#E4E4E7]">
-            <CalendarVisual
-              imageUrl={product.images[selectedImageIdx]}
-              artworkVariant={product.artworkVariant}
-              alt={product.name}
+          <div className="rounded-lg overflow-hidden bg-[#F7F2E8] border border-[#E4E4E7]">
+            <CalendarSlider
+              title={product.name}
+              subtitle={`${product.dimensions} · ₹${product.price}`}
+              slides={resolveCalendarSlides(product.images)}
+              aspectClassName="aspect-[3/4] sm:aspect-[4/4.6]"
             />
           </div>
-
-          {product.images.length > 1 && (
-            <div className="flex gap-3">
-              {product.images.map((img, idx) => (
-                <button
-                  key={img + idx}
-                  type="button"
-                  onClick={() => setSelectedImageIdx(idx)}
-                  className={`w-24 aspect-[4/3] rounded-md overflow-hidden border-2 transition-colors ${
-                    selectedImageIdx === idx ? 'border-[#18181B]' : 'border-transparent opacity-75 hover:opacity-100'
-                  }`}
-                >
-                  <CalendarVisual imageUrl={img} alt={`${product.name} view ${idx + 1}`} />
-                </button>
-              ))}
-            </div>
-          )}
 
           {/* Print Specifications Table */}
           <div className="bg-white border border-[#E4E4E7] rounded-lg p-6">

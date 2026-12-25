@@ -26,7 +26,7 @@ export const FRONTEND_CATEGORIES: Category[] = [
     tagline: '14-page archival wall edition printed in Gwalior',
     description:
       'Fine devotional artwork and Vikram Samvat 2083 Panchang wall calendar crafted on heavy glossy archival paper.',
-    imageUrl: '/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg',
+    imageUrl: '/assets/aistudio/1_b5246635.jpg',
     artworkVariant: 'festival-heritage',
     displayOrder: 1,
   },
@@ -51,7 +51,22 @@ export const FRONTEND_PRODUCTS: Product[] = [
     paperQualities: ['300 GSM Archival Gloss', '350 GSM Cotton Matte'],
     pageCount: 14,
     designs: [{ name: 'Radha Naam Saffron', hex: '#C2410C' }],
-    images: ['/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg'],
+    images: [
+      '/assets/aistudio/1_b5246635.jpg',
+      '/assets/aistudio/3_d4de1b04.jpg',
+      '/assets/aistudio/5_38eb2ff3.jpg',
+      '/assets/aistudio/7_9fc0e2d7.jpg',
+      '/assets/aistudio/9_1f23a0ef.jpg',
+      '/assets/aistudio/11_2fecae5b.jpg',
+      '/assets/aistudio/14_a3914a2c.jpg',
+      '/assets/aistudio/10_49d608e9.jpg',
+      '/assets/aistudio/8_7661a297.jpg',
+      '/assets/aistudio/6_04012f58.jpg',
+      '/assets/aistudio/4_71290f09.jpg',
+      '/assets/aistudio/2_037da0c2.jpg',
+      '/assets/aistudio/12_f5d4f65a.jpg',
+      '/assets/aistudio/13_3217500e.jpg',
+    ],
     artworkVariant: 'festival-heritage',
     hsnCode: '4910',
     gstRate: 12,
@@ -299,14 +314,23 @@ export interface FrontendCheckoutSummary {
 export function validateFrontendCoupon(
   code: string,
   subtotal: number,
+  couponsOverride?: Coupon[],
 ): { valid: true; coupon: Coupon; discount: number } | { valid: false; error: string } {
   const clean = code.trim().toUpperCase();
   if (!clean) return { valid: false, error: 'Please enter a coupon code.' };
-  const found = FRONTEND_COUPONS.find((c) => c.code.toUpperCase() === clean && c.active);
+  const pool = couponsOverride && couponsOverride.length > 0 ? couponsOverride : FRONTEND_COUPONS;
+  const now = Date.now();
+  const found = pool.find(
+    (c) =>
+      c.code.toUpperCase() === clean &&
+      c.active &&
+      (!c.expiresAt || new Date(`${c.expiresAt}T23:59:59Z`).getTime() >= now) &&
+      (!c.usageLimit || c.usageCount < c.usageLimit),
+  );
   if (!found) {
     return {
       valid: false,
-      error: 'Invalid coupon code. Try WELCOME15, FESTIVE20, or EKAGRA50.',
+      error: 'Invalid or inactive coupon code.',
     };
   }
   if (subtotal < found.minOrderAmount) {
@@ -328,12 +352,20 @@ export function calculateFrontendCheckout(params: {
   shippingPinCode?: string;
   shippingMethodId?: string;
   paymentMethod: PaymentMethod;
+  coupons?: Coupon[];
+  shippingZones?: ShippingZone[];
+  gstSettings?: {
+    storeState: string;
+    defaultGstRate: number;
+    pricesIncludeGst: boolean;
+    gstEnabled: boolean;
+  };
 }): FrontendCheckoutSummary {
   const subtotal = params.items.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
 
   let discount = 0;
   if (params.couponCode) {
-    const res = validateFrontendCoupon(params.couponCode, subtotal);
+    const res = validateFrontendCoupon(params.couponCode, subtotal, params.coupons);
     if (res.valid) discount = res.discount;
   }
 
@@ -342,17 +374,30 @@ export function calculateFrontendCheckout(params: {
   const normalizedState = params.shippingState.trim().toLowerCase();
   const normalizedPin = (params.shippingPinCode || '').trim();
 
-  const sortedZones = [...FRONTEND_SHIPPING_ZONES].sort((a, b) => a.priority - b.priority);
-  const matchedZone =
-    sortedZones.find(
-      (z) =>
-        (normalizedPin.length >= 2 && z.pinPrefixes.some((p) => normalizedPin.startsWith(p))) ||
-        z.states.some((st) => st.toLowerCase() === normalizedState),
-    ) ||
-    sortedZones.find((z) => z.isDefault) ||
-    sortedZones[0];
+  const zonesPool =
+    params.shippingZones && params.shippingZones.length > 0
+      ? params.shippingZones.filter((z) => z.active)
+      : FRONTEND_SHIPPING_ZONES;
 
-  const availableMethods: CalculatedShippingMethod[] = matchedZone.methods.map((m) => {
+  const sortedZones = [...zonesPool].sort((a, b) => a.priority - b.priority);
+  const byPin =
+    normalizedPin.length >= 2
+      ? sortedZones.find((z) => z.pinPrefixes.some((p) => p && normalizedPin.startsWith(p.trim())))
+      : undefined;
+  const byState = normalizedState
+    ? sortedZones.find((z) => z.states.some((st) => st.trim().toLowerCase() === normalizedState))
+    : undefined;
+  const matchedZone =
+    byPin ||
+    byState ||
+    sortedZones.find((z) => z.isDefault) ||
+    sortedZones[0] ||
+    FRONTEND_SHIPPING_ZONES[FRONTEND_SHIPPING_ZONES.length - 1];
+
+  const activeZoneMethods = matchedZone.methods.filter((m) => m.active);
+  const methodsToCalc = activeZoneMethods.length > 0 ? activeZoneMethods : matchedZone.methods;
+
+  const availableMethods: CalculatedShippingMethod[] = methodsToCalc.map((m) => {
     const qualifiesForFreeShipping =
       m.methodType === 'free_shipping' ||
       (m.freeShippingMinOrder !== undefined &&
@@ -368,28 +413,49 @@ export function calculateFrontendCheckout(params: {
   const selectedMethod =
     availableMethods.find((m) => m.id === params.shippingMethodId) || availableMethods[0];
 
-  const shippingFee = discountedSubtotal === 0 ? 0 : selectedMethod.effectiveRate;
+  const shippingFee = discountedSubtotal === 0 ? 0 : selectedMethod?.effectiveRate ?? 0;
   const codFee =
-    params.paymentMethod === 'Cash on Delivery' && selectedMethod.codEnabled ? selectedMethod.codFee : 0;
+    params.paymentMethod === 'Cash on Delivery' && selectedMethod?.codEnabled ? selectedMethod.codFee : 0;
 
-  const isIntraState = normalizedState === 'madhya pradesh';
-  const gstRate = 12;
-  const gstAmount = discountedSubtotal > 0 ? Math.round((discountedSubtotal * gstRate) / (100 + gstRate)) : 0;
-  const taxableAmount = Math.max(0, discountedSubtotal - gstAmount);
-  const cgstAmount = isIntraState ? Math.floor(gstAmount / 2) : 0;
-  const sgstAmount = isIntraState ? gstAmount - cgstAmount : 0;
-  const igstAmount = isIntraState ? 0 : gstAmount;
+  const gstEnabled = params.gstSettings ? params.gstSettings.gstEnabled : true;
+  const pricesIncludeGst = params.gstSettings ? params.gstSettings.pricesIncludeGst : true;
+  const gstRate = params.gstSettings ? params.gstSettings.defaultGstRate : 12;
+  const storeOriginState = (params.gstSettings?.storeState || 'Madhya Pradesh').trim().toLowerCase();
+  const isIntraState = Boolean(normalizedState && storeOriginState && normalizedState === storeOriginState);
 
-  const gst: GstBreakdown = {
-    gstType: isIntraState ? 'CGST+SGST' : 'IGST',
-    gstRate,
-    taxableAmount,
-    cgstAmount,
-    sgstAmount,
-    igstAmount,
-    gstAmount,
-    pricesIncludeGst: true,
-  };
+  let gst: GstBreakdown;
+  if (!gstEnabled || discountedSubtotal <= 0) {
+    gst = {
+      gstType: 'EXEMPT',
+      gstRate: 0,
+      taxableAmount: discountedSubtotal,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      gstAmount: 0,
+      pricesIncludeGst,
+    };
+  } else {
+    const gstAmount = pricesIncludeGst
+      ? Math.round((discountedSubtotal * gstRate) / (100 + gstRate))
+      : Math.round((discountedSubtotal * gstRate) / 100);
+    const taxableAmount = pricesIncludeGst ? Math.max(0, discountedSubtotal - gstAmount) : discountedSubtotal;
+    const cgstAmount = isIntraState ? Math.floor(gstAmount / 2) : 0;
+    const sgstAmount = isIntraState ? gstAmount - cgstAmount : 0;
+    const igstAmount = isIntraState ? 0 : gstAmount;
+    gst = {
+      gstType: isIntraState ? 'CGST+SGST' : 'IGST',
+      gstRate,
+      taxableAmount,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      gstAmount,
+      pricesIncludeGst,
+    };
+  }
+
+  const taxAddition = gst.pricesIncludeGst ? 0 : gst.gstAmount;
 
   return {
     subtotal,
@@ -401,8 +467,8 @@ export function calculateFrontendCheckout(params: {
     shippingFee,
     codFee,
     gst,
-    gstAmount,
-    totalAmount: discountedSubtotal + shippingFee + codFee,
+    gstAmount: gst.gstAmount,
+    totalAmount: discountedSubtotal + taxAddition + shippingFee + codFee,
   };
 }
 
@@ -419,7 +485,11 @@ export function loadFrontendOrders(): Order[] {
     const raw = localStorage.getItem(FRONTEND_ORDERS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Order[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (o): o is Order =>
+        Boolean(o && typeof o === 'object' && typeof o.id === 'string' && typeof o.orderNumber === 'string'),
+    );
   } catch {
     return [];
   }
@@ -427,7 +497,10 @@ export function loadFrontendOrders(): Order[] {
 
 export function saveFrontendOrder(order: Order): Order[] {
   const existing = loadFrontendOrders();
-  const next = [order, ...existing.filter((o) => o.id !== order.id)];
+  if (!order || typeof order !== 'object' || typeof order.id !== 'string' || !order.id) {
+    return existing;
+  }
+  const next = [order, ...existing.filter((o) => o && o.id !== order.id)];
   try {
     localStorage.setItem(FRONTEND_ORDERS_KEY, JSON.stringify(next));
   } catch {}
@@ -435,10 +508,11 @@ export function saveFrontendOrder(order: Order): Order[] {
 }
 
 export function updateFrontendOrder(orderId: string, updater: (order: Order) => Order): Order | null {
+  if (!orderId) return null;
   const existing = loadFrontendOrders();
   let updated: Order | null = null;
   const next = existing.map((o) => {
-    if (o.id === orderId) {
+    if (o && o.id === orderId) {
       updated = updater(o);
       return updated;
     }
@@ -515,7 +589,7 @@ export function createFrontendOrderObject(params: {
   couponCode?: string | null;
   paymentMethod: PaymentMethod;
   paymentReference: string;
-  razorpayOrderId?: string | null;
+  gatewayOrderId?: string | null;
   paymentChannelLabel: string;
   summary: FrontendCheckoutSummary;
 }): Order {
@@ -558,8 +632,8 @@ export function createFrontendOrderObject(params: {
     paymentMethod: params.paymentMethod,
     paymentStatus: isCod ? 'Pending COD' : 'Paid',
     paymentReference: params.paymentReference,
-    razorpayOrderId: isCod ? null : params.razorpayOrderId || null,
-    razorpayPaymentId: isCod ? null : params.paymentReference,
+    gatewayOrderId: isCod ? null : params.gatewayOrderId || null,
+    gatewayPaymentId: isCod ? null : params.paymentReference,
     status: initialStatus,
     trackingNumber,
     estimatedDelivery: estWindow,
