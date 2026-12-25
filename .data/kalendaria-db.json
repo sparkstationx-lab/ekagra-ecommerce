@@ -37,7 +37,20 @@
         }
       ],
       "images": [
-        "/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg"
+        "/assets/aistudio/1_b5246635.jpg",
+        "/assets/aistudio/3_d4de1b04.jpg",
+        "/assets/aistudio/5_38eb2ff3.jpg",
+        "/assets/aistudio/7_9fc0e2d7.jpg",
+        "/assets/aistudio/9_1f23a0ef.jpg",
+        "/assets/aistudio/11_2fecae5b.jpg",
+        "/assets/aistudio/14_a3914a2c.jpg",
+        "/assets/aistudio/10_49d608e9.jpg",
+        "/assets/aistudio/8_7661a297.jpg",
+        "/assets/aistudio/6_04012f58.jpg",
+        "/assets/aistudio/4_71290f09.jpg",
+        "/assets/aistudio/2_037da0c2.jpg",
+        "/assets/aistudio/12_f5d4f65a.jpg",
+        "/assets/aistudio/13_3217500e.jpg"
       ],
       "hsnCode": "4910",
       "gstRate": 12,
@@ -53,6 +66,55 @@
       "deliveryDaysMin": 4,
       "deliveryDaysMax": 7,
       "createdAt": "2026-12-02T10:00:00Z"
+    },
+    {
+      "id": "desk-2027",
+      "slug": "radha-naam-spiral-desk-calendar-2027",
+      "sku": "EKG-2027-DSK",
+      "name": "जनवरी 2027 · Radha Naam Spiral Desk Calendar",
+      "categorySlug": "devotional-2027",
+      "categoryName": "2027 Devotional Calendars",
+      "shortDescription": "नाम ही जीवन है, नाम ही आधार है — Twin-loop spiral desk tent calendar with rigid white stand.",
+      "description": "Compact landscape spiral-bound 2027 Radha Naam desk calendar crafted in Gwalior for office desks, study tables, and home mandirs. Features crisp Devanagari Vikram Samvat 2083 Panchang dates, white twin-loop Wire-O spiral binding, and a rigid foldable white A-frame tabletop stand.",
+      "price": 249,
+      "compareAtPrice": 349,
+      "dimensions": "Width 24 cm · Height 16 cm",
+      "sizes": [
+        "Desk Tent (24 × 16 cm)"
+      ],
+      "paperQualities": [
+        "300 GSM Heavy Glossy + Rigid Stand",
+        "350 GSM Archival Matte + Rigid Stand"
+      ],
+      "pageCount": 14,
+      "designs": [
+        {
+          "name": "Saffron White Tent",
+          "hex": "#C2410C"
+        }
+      ],
+      "images": [
+        "/assets/aistudio/Products_ekagra_p1_0559c041.jpg",
+        "/assets/aistudio/Products_ekagra_p2_38c2e806.jpg",
+        "/assets/aistudio/Products_ekagra_p3_04e430b8.jpg",
+        "/assets/aistudio/Products_ekagra_p4_439fa0e8.jpg",
+        "/assets/aistudio/Products_ekagra_p5_9a341e1f.jpg"
+      ],
+      "artworkVariant": "desk-minimal",
+      "hsnCode": "4910",
+      "gstRate": 12,
+      "rating": 4.9,
+      "reviewCount": 18,
+      "stock": 200,
+      "lowStockThreshold": 20,
+      "status": "published",
+      "isFeatured": true,
+      "isBestSeller": true,
+      "isNewArrival": true,
+      "isSeasonalOffer": false,
+      "deliveryDaysMin": 5,
+      "deliveryDaysMax": 10,
+      "createdAt": "2026-12-25T02:00:00Z"
     }
   ],
   "reviews": [],

@@ -240,8 +240,12 @@ export function ProductDetailView({
             <CalendarSlider
               title={product.name}
               subtitle={`${product.dimensions} · ₹${product.price}`}
-              slides={resolveCalendarSlides(product.images)}
-              aspectClassName="aspect-[3/4] sm:aspect-[4/4.6]"
+              slides={resolveCalendarSlides(product.images, product.id)}
+              aspectClassName={
+                product.id === 'desk-2027' || product.artworkVariant === 'desk-minimal'
+                  ? 'aspect-[4/3]'
+                  : 'aspect-[3/4] sm:aspect-[4/4.6]'
+              }
             />
           </div>
 

@@ -41,7 +41,8 @@ export function EditionDetailView({
 }: EditionDetailViewProps) {
   const [quantity, setQuantity] = useState(1);
 
-  const slides = resolveCalendarSlides(product?.images);
+  const slides = resolveCalendarSlides(product?.images, product?.id || edition.id);
+  const isDesk = (product?.id || edition.id) === 'desk-2027' || product?.artworkVariant === 'desk-minimal';
   const livePrice = product?.price ?? edition.price;
   const liveCompareAtPrice = product?.compareAtPrice ?? 299;
   const liveTitle = product?.name || edition.title;
@@ -94,7 +95,7 @@ export function EditionDetailView({
               title={liveTitle}
               subtitle={`${liveDimensions} · ₹${livePrice}`}
               slides={slides}
-              aspectClassName="aspect-[3/4] sm:aspect-[4/4.6]"
+              aspectClassName={isDesk ? 'aspect-[4/3]' : 'aspect-[3/4] sm:aspect-[4/4.6]'}
             />
           </div>
         </div>
@@ -139,7 +140,9 @@ export function EditionDetailView({
             </div>
             <div>
               <dt className="text-[#71717A]">Paper Stock</dt>
-              <dd className="font-semibold text-[#18181B] mt-1">Heavy glossy paper</dd>
+              <dd className="font-semibold text-[#18181B] mt-1">
+                {product?.paperQualities?.[0] || 'Heavy glossy paper'}
+              </dd>
             </div>
             <div>
               <dt className="text-[#71717A]">Print Studio</dt>

@@ -12,6 +12,7 @@ import type {
   ShippingZone,
 } from '../src/types.ts';
 import type { StoreDatabase } from './store.ts';
+import { INITIAL_PRODUCTS } from './seed.ts';
 
 function getSupabaseEnv() {
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
@@ -584,6 +585,11 @@ export async function hydrateStoreFromSupabase(db: StoreDatabase): Promise<boole
         createdAt: String(p.created_at || new Date().toISOString()),
       }));
       hydrated = true;
+      const deskSeed = INITIAL_PRODUCTS.find((p) => p.id === 'desk-2027');
+      if (deskSeed && !db.products.some((p) => p.id === deskSeed.id)) {
+        db.products.push(structuredClone(deskSeed));
+        void syncProductToSupabase(deskSeed);
+      }
     } else {
       for (const prod of db.products) void syncProductToSupabase(prod);
     }

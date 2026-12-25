@@ -95,17 +95,78 @@ export const CALENDAR_SLIDER_PAGES: CalendarSlide[] = [
   },
 ];
 
+export const DESK_SLIDER_PAGES: CalendarSlide[] = [
+  {
+    id: 'desk-front',
+    label: 'Front Desk View · जनवरी 2027',
+    shortLabel: 'Front',
+    imageUrl: '/assets/aistudio/Products_ekagra_p1_0559c041.jpg',
+  },
+  {
+    id: 'desk-angle',
+    label: '3/4 Tabletop Angle',
+    shortLabel: 'Angle',
+    imageUrl: '/assets/aistudio/Products_ekagra_p2_38c2e806.jpg',
+  },
+  {
+    id: 'desk-side',
+    label: 'Sturdy White A-Frame Stand',
+    shortLabel: 'Side',
+    imageUrl: '/assets/aistudio/Products_ekagra_p3_04e430b8.jpg',
+  },
+  {
+    id: 'desk-spiral',
+    label: 'Twin-Loop Wire-O Spiral Detail',
+    shortLabel: 'Spiral',
+    imageUrl: '/assets/aistudio/Products_ekagra_p4_439fa0e8.jpg',
+  },
+  {
+    id: 'desk-overview',
+    label: '4-Angle Showcase',
+    shortLabel: 'Overview',
+    imageUrl: '/assets/aistudio/Products_ekagra_p5_9a341e1f.jpg',
+  },
+];
+
 const LEGACY_PLACEHOLDER_IMAGE = '/assets/aistudio/WhatsApp_Image_2026-12-11_at_22.46.32__1__7397d802.jpeg';
 
-export function resolveCalendarSlides(productImages?: string[]): CalendarSlide[] {
-  if (!productImages || productImages.length === 0) {
-    return CALENDAR_SLIDER_PAGES;
+export function resolveCalendarSlides(productImages?: string[], productId?: string): CalendarSlide[] {
+  const isDeskProduct =
+    productId === 'desk-2027' ||
+    Boolean(productImages?.some((u) => u.includes('Products_ekagra_')));
+
+  if (isDeskProduct) {
+    const knownDeskByUrl = new Map(DESK_SLIDER_PAGES.map((s) => [s.imageUrl, s]));
+    const clean = (productImages || []).filter(Boolean);
+    if (clean.length === 0) return DESK_SLIDER_PAGES;
+    const extra = clean
+      .filter((url) => !knownDeskByUrl.has(url))
+      .map((url, idx) => ({
+        id: `desk-custom-${idx + 1}`,
+        label: `View ${idx + 1}`,
+        shortLabel: `+${idx + 1}`,
+        imageUrl: url,
+      }));
+    return [...DESK_SLIDER_PAGES, ...extra];
   }
-  const knownByUrl = new Map(CALENDAR_SLIDER_PAGES.map((s) => [s.imageUrl, s]));
-  const nonLegacy = productImages.filter((url) => url && url !== LEGACY_PLACEHOLDER_IMAGE);
+
+  const isWallFlagship = !productId || productId === 'jan-2027';
+  const nonLegacy = (productImages || []).filter((url) => url && url !== LEGACY_PLACEHOLDER_IMAGE);
+
+  if (!isWallFlagship) {
+    if (nonLegacy.length === 0) return CALENDAR_SLIDER_PAGES;
+    return nonLegacy.map((url, idx) => ({
+      id: `${productId || 'prod'}-${idx + 1}`,
+      label: `View ${idx + 1}`,
+      shortLabel: `${idx + 1}`,
+      imageUrl: url,
+    }));
+  }
+
   if (nonLegacy.length === 0) {
     return CALENDAR_SLIDER_PAGES;
   }
+  const knownByUrl = new Map(CALENDAR_SLIDER_PAGES.map((s) => [s.imageUrl, s]));
   if (nonLegacy.length >= CALENDAR_SLIDER_PAGES.length) {
     return nonLegacy.map((url, idx) => {
       const known = knownByUrl.get(url);

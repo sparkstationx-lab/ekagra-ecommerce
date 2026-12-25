@@ -133,6 +133,24 @@ function hydrateMissingCollections(parsed: Partial<StoreDatabase>): { db: StoreD
     db.categories = structuredClone(INITIAL_CATEGORIES);
     db.products = structuredClone(INITIAL_PRODUCTS);
     mutated = true;
+  } else {
+    const wallSeed = INITIAL_PRODUCTS.find((p) => p.id === 'jan-2027');
+    const existingWall = db.products.find((p) => p.id === 'jan-2027');
+    if (
+      wallSeed &&
+      existingWall &&
+      existingWall.images.length <= 1 &&
+      existingWall.images[0]?.includes('WhatsApp_Image_2026-12-11')
+    ) {
+      existingWall.images = structuredClone(wallSeed.images);
+      mutated = true;
+    }
+
+    const deskSeed = INITIAL_PRODUCTS.find((p) => p.id === 'desk-2027');
+    if (deskSeed && !db.products.some((p) => p.id === deskSeed.id)) {
+      db.products.push(structuredClone(deskSeed));
+      mutated = true;
+    }
   }
 
   return { db, mutated };

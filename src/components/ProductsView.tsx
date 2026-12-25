@@ -25,18 +25,18 @@ export function ProductsView({
 
   return (
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
-      {/* Single-Product Page Header */}
+      {/* Collection Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[#E4E4E7]">
         <div>
           <p className="text-xs font-medium text-[#1E3A8A] mb-2">
-            Ekagra Flagship Print · 2027 Calendar · ₹199
+            Ekagra 2027 Collection · Wall &amp; Spiral Desk Editions
           </p>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-            जनवरी 2027 · Radha Naam Edition
+            जनवरी 2027 · Radha Naam Calendars
           </h1>
           <p className="mt-2 text-sm text-[#52525B] max-w-xl">
-            नाम ही जीवन है, नाम ही आधार है — Our signature 14-page (front &amp; back) devotional
-            calendar crafted in Gwalior with pan-India delivery.
+            नाम ही जीवन है, नाम ही आधार है — Choose between our 14-page archival Wall Calendar or the
+            Spiral-Bound Desk Tent Calendar crafted in Gwalior with pan-India delivery.
           </p>
         </div>
 
@@ -61,57 +61,58 @@ export function ProductsView({
         </div>
       </div>
 
-      {/* Focused Single-Product Presentation */}
+      {/* Multi-Edition Presentation */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-8 items-start">
-        <aside className="lg:col-span-3 space-y-5">
+        <aside className="lg:col-span-3 space-y-5 lg:sticky lg:top-24">
           <div className="bg-white/92 backdrop-blur-md border border-[#E4E4E7] rounded-lg p-5 space-y-4">
-            <div className="text-xs font-semibold text-[#18181B]">Print Specifications</div>
-            <div className="pt-3 border-t border-[#F4F4F5] space-y-2.5 text-xs">
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>Price</span>
-                <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
-                  ₹{singleProduct?.price ?? 199}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>SKU</span>
-                <span className="font-mono font-semibold text-[#18181B]">
-                  {singleProduct?.sku || 'EKG-2027-002'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>Size</span>
-                <span className="font-mono font-semibold text-[#18181B]">48 × 73 cm</span>
-              </div>
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>Pages</span>
-                <span className="font-semibold text-[#18181B]">
-                  {singleProduct?.pageCount ?? 14} (Front &amp; Back)
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>Delivery</span>
-                <span className="font-mono font-semibold text-[#18181B]">
-                  {singleProduct?.deliveryDaysMin ?? 5}–{singleProduct?.deliveryDaysMax ?? 10} Days
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[#52525B]">
-                <span>Availability</span>
-                <span
-                  className={`font-semibold ${
-                    (singleProduct?.stock ?? 1) > 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }`}
+            <div className="text-xs font-semibold text-[#18181B]">Available 2027 Editions</div>
+            <div className="pt-3 border-t border-[#F4F4F5] space-y-3 text-xs">
+              {products.map((prod) => (
+                <button
+                  key={prod.id}
+                  type="button"
+                  onClick={() => onSelectProduct(prod)}
+                  className="w-full text-left p-2.5 rounded-md border border-[#E4E4E7] hover:border-[#18181B] bg-[#FAFAF9] transition-colors space-y-1"
                 >
-                  {(singleProduct?.stock ?? 1) > 0 ? 'In Stock' : 'Out of Stock'}
-                </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#18181B] truncate">{prod.sku}</span>
+                    <span className="font-mono font-bold text-[#1E3A8A] tabular-nums">₹{prod.price}</span>
+                  </div>
+                  <div className="text-[11px] text-[#52525B] line-clamp-2">{prod.name}</div>
+                  <div className="text-[11px] font-mono text-[#71717A]">{prod.dimensions}</div>
+                </button>
+              ))}
+
+              <div className="pt-2 border-t border-[#F4F4F5] space-y-2">
+                <div className="flex items-center justify-between text-[#52525B]">
+                  <span>Pages</span>
+                  <span className="font-semibold text-[#18181B]">14 (Front &amp; Back)</span>
+                </div>
+                <div className="flex items-center justify-between text-[#52525B]">
+                  <span>Delivery</span>
+                  <span className="font-mono font-semibold text-[#18181B]">
+                    {singleProduct?.deliveryDaysMin ?? 5}–{singleProduct?.deliveryDaysMax ?? 10} Days
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#52525B]">
+                  <span>Availability</span>
+                  <span
+                    className={`font-semibold ${
+                      products.some((p) => p.stock > 0) ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {products.some((p) => p.stock > 0) ? 'In Stock' : 'Out of Stock'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         </aside>
 
-        <section className="lg:col-span-9" aria-label="Featured Product">
+        <section className="lg:col-span-9" aria-label="Featured Products">
           <ProductEditionGallery
-            product={singleProduct}
+            products={products}
+            onSelectProduct={onSelectProduct}
             onSelectEdition={onSelectEdition}
             onAddEditionToCart={onAddEditionToCart}
           />

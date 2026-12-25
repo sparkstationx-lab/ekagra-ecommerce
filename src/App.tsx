@@ -364,10 +364,12 @@ export default function App() {
         slug: matchedProduct?.slug || edition.id,
         name: matchedProduct?.name || edition.title,
         image: matchedProduct?.images[0] || edition.imageUrl,
-        artworkVariant: matchedProduct?.artworkVariant || 'festival-heritage',
-        unitPrice: matchedProduct?.price ?? CALENDAR_EDITION_PRICE,
+        artworkVariant: matchedProduct?.artworkVariant || (edition.id === 'desk-2027' ? 'desk-minimal' : 'festival-heritage'),
+        unitPrice: matchedProduct?.price ?? edition.price ?? CALENDAR_EDITION_PRICE,
         quantity: Math.max(1, Math.floor(quantity)),
-        selectedSize: matchedProduct?.sizes[0] || CALENDAR_DIMENSIONS,
+        selectedSize:
+          matchedProduct?.sizes[0] ||
+          (edition.id === 'desk-2027' ? 'Desk Tent (24 × 16 cm)' : CALENDAR_DIMENSIONS),
         selectedPaper: matchedProduct?.paperQualities[0] || '300 GSM Archival Matte',
         selectedDesign: matchedProduct?.designs[0]?.name || edition.code,
       },

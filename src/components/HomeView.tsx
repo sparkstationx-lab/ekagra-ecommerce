@@ -158,25 +158,25 @@ export function HomeView({
                   Signature Release · Direct Ordering
                 </p>
                 <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B]">
-                  जनवरी 2027 · Radha Naam Edition
+                  2027 Radha Naam Wall &amp; Desk Editions
                 </h2>
                 <p className="mt-3 text-sm text-[#52525B] leading-relaxed">
-                  नाम ही जीवन है, नाम ही आधार है — our exclusive 14-page (front &amp; back) 2027
-                  Vikram Samvat 2083 devotional wall calendar, shipped across India in 5–10 days.
+                  नाम ही जीवन है, नाम ही आधार है — explore both our 14-page Wall Calendar and the
+                  Spiral-Bound Desk Tent Calendar, shipped across India in 5–10 days.
                 </p>
               </div>
 
               <div className="pt-4 border-t border-[#E4E4E7] space-y-2.5 text-xs text-[#52525B]">
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-[#71717A]">2027 Calendar Price</span>
+                  <span className="text-[#71717A]">Wall Calendar</span>
                   <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
-                    ₹199
+                    ₹199 · 48 × 73 cm
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <span className="text-[#71717A]">Dimensions</span>
-                  <span className="font-mono font-semibold text-[#18181B] tabular-nums">
-                    48 cm × 73 cm
+                  <span className="text-[#71717A]">Spiral Desk Calendar</span>
+                  <span className="font-mono text-sm font-bold text-[#18181B] tabular-nums">
+                    ₹249 · 24 × 16 cm
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
@@ -194,12 +194,10 @@ export function HomeView({
               <div className="pt-4 border-t border-[#E4E4E7] flex flex-wrap gap-2.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    singleProduct ? onSelectProduct(singleProduct) : onNavigate('products')
-                  }
+                  onClick={() => onNavigate('products')}
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors whitespace-nowrap min-h-[40px]"
                 >
-                  <span>View Specifications</span>
+                  <span>Explore All Editions</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
@@ -212,10 +210,11 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Right Single-Product Showcase Module */}
+            {/* Right Multi-Product Showcase Module */}
             <div className="lg:col-span-8">
               <ProductEditionGallery
-                product={singleProduct}
+                products={products}
+                onSelectProduct={onSelectProduct}
                 onSelectEdition={onSelectEdition}
                 onAddEditionToCart={onAddEditionToCart}
               />
