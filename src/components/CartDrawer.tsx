@@ -1,13 +1,16 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
-import type { CartItem, ShippingZone } from '../types';
+import type { CartItem } from '../types';
 import { formatINR } from '../lib/format';
+import {
+  calculateSimpleTotals,
+  FREE_SHIPPING_THRESHOLD,
+} from '../lib/frontendStore';
 import { CalendarVisual } from './CalendarVisual';
 import { EkagraLogo } from './EkagraLogo';
 
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
-  shippingZones?: ShippingZone[];
   onClose: () => void;
   onUpdateQty: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -18,7 +21,6 @@ interface CartDrawerProps {
 export function CartDrawer({
   open,
   items,
-  shippingZones,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -27,21 +29,17 @@ export function CartDrawer({
 }: CartDrawerProps) {
   if (!open) return null;
 
-  const primaryZone = shippingZones?.find((z) => z.active) || shippingZones?.[0];
-  const primaryMethod = primaryZone?.methods?.find((m) => m.active) || primaryZone?.methods?.[0];
-  const freeThreshold =
-    typeof primaryMethod?.freeShippingMinOrder === 'number' && primaryMethod.freeShippingMinOrder > 0
-      ? primaryMethod.freeShippingMinOrder
-      : 499;
-  const baseShippingRate = typeof primaryMethod?.rate === 'number' ? primaryMethod.rate : 49;
-
-  const subtotal = items.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0);
+  const { subtotal, shippingFee, totalAmount } = calculateSimpleTotals(items);
   const totalQty = items.reduce((acc, i) => acc + i.quantity, 0);
-  const freeShippingRemaining = Math.max(0, freeThreshold - subtotal);
-  const shippingFee = subtotal === 0 || subtotal >= freeThreshold ? 0 : baseShippingRate;
+  const freeShippingRemaining = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end no-print" role="dialog" aria-modal="true" aria-label="Shopping Bag">
+    <div
+      className="fixed inset-0 z-50 flex justify-end no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Shopping Bag"
+    >
       <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px]" onClick={onClose} />
 
       <div className="relative z-10 w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
@@ -49,7 +47,7 @@ export function CartDrawer({
         <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
           <div>
             <EkagraLogo className="h-8 w-auto mb-1" />
-            <h2 className="font-serif text-2xl font-semibold text-[#18181B]">Your Bag</h2>
+            <h2 className="font-serif text-2xl font-semibold text-[#18181B]">Your Cart</h2>
             <p className="text-xs text-[#71717A] font-mono tabular-nums mt-0.5">
               {totalQty} item{totalQty === 1 ? '' : 's'}
             </p>
@@ -57,7 +55,7 @@ export function CartDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close shopping bag"
+            aria-label="Close cart"
             className="w-9 h-9 inline-flex items-center justify-center rounded-md text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#18181B]"
           >
             <X className="w-5 h-5" />
@@ -74,12 +72,16 @@ export function CartDrawer({
             ) : (
               <div>
                 <p className="text-[#52525B]">
-                  Add <span className="font-mono font-semibold text-[#18181B]">{formatINR(freeShippingRemaining)}</span> more for Free Delivery.
+                  Add{' '}
+                  <span className="font-mono font-semibold text-[#18181B]">
+                    {formatINR(freeShippingRemaining)}
+                  </span>{' '}
+                  more for Free Delivery.
                 </p>
                 <div className="mt-2 h-1.5 w-full bg-[#E4E4E7] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-[#1E3A8A] transition-all"
-                    style={{ width: `${Math.min(100, (subtotal / freeThreshold) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100)}%` }}
                   />
                 </div>
               </div>
@@ -92,9 +94,9 @@ export function CartDrawer({
           {items.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center py-12">
               <ShoppingBag className="w-10 h-10 text-[#A1A1AA] mb-3" />
-              <h3 className="font-serif text-xl font-semibold text-[#18181B]">Your bag is empty</h3>
+              <h3 className="font-serif text-xl font-semibold text-[#18181B]">Your cart is empty</h3>
               <p className="text-xs text-[#52525B] mt-1 max-w-xs">
-                Add our January 2027 · Radha Naam Wall Calendar Edition (₹199) to start your order.
+                Add our 2027 Radha Naam Wall or Spiral Desk Calendar to place your order.
               </p>
               <button
                 type="button"
@@ -104,7 +106,7 @@ export function CartDrawer({
                 }}
                 className="mt-5 px-5 py-2.5 text-xs font-semibold bg-[#18181B] text-white hover:bg-[#1E3A8A] rounded-md transition-colors"
               >
-                View Calendar
+                View Calendars
               </button>
             </div>
           ) : (
@@ -135,7 +137,6 @@ export function CartDrawer({
                   <p className="text-[11px] text-[#71717A] mt-1 truncate">
                     {item.selectedSize} · {item.selectedPaper}
                   </p>
-                  <p className="text-[11px] text-[#71717A] truncate">{item.selectedDesign}</p>
 
                   <div className="mt-3 flex items-center justify-between">
                     <div className="inline-flex items-center border border-[#D4D4D8] rounded">
@@ -184,8 +185,8 @@ export function CartDrawer({
                 </span>
               </div>
               <div className="flex justify-between text-sm font-semibold text-[#18181B] pt-2 border-t border-[#E4E4E7]">
-                <span>Estimated Total</span>
-                <span className="font-mono tabular-nums">{formatINR(subtotal + shippingFee)}</span>
+                <span>Total</span>
+                <span className="font-mono tabular-nums">{formatINR(totalAmount)}</span>
               </div>
             </div>
 
@@ -201,7 +202,7 @@ export function CartDrawer({
               <ArrowRight className="w-4 h-4" />
             </button>
             <p className="text-[11px] text-center text-[#71717A]">
-              Apply discount coupons (e.g. WELCOME15) & choose UPI, Card, or COD at checkout.
+              No login required · Pay via Razorpay or Cash on Delivery
             </p>
           </div>
         )}

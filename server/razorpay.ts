@@ -34,7 +34,7 @@ function getRazorpayClient(): Razorpay {
   const { keyId, keySecret, configured, malformedKeyId } = getRazorpayCredentials();
   if (malformedKeyId) {
     throw new RazorpayGatewayError(
-      'RAZORPAY_KEY_ID is malformed. Set RAZORPAY_KEY_ID to only your rzp_live_* or rzp_test_* Key ID (without comma or secret) and put the secret in RAZORPAY_KEY_SECRET.',
+      'RAZORPAY_KEY_ID is malformed. Use only your rzp_live_* or rzp_test_* Key ID in RAZORPAY_KEY_ID and the secret in RAZORPAY_KEY_SECRET.',
       401,
     );
   }
@@ -52,7 +52,7 @@ function getRazorpayClient(): Razorpay {
 
 function extractRazorpayStatusCode(err: unknown): number {
   if (err && typeof err === 'object') {
-    const rec = err as { statusCode?: unknown; error?: { code?: unknown; description?: unknown } };
+    const rec = err as { statusCode?: unknown; error?: { description?: unknown } };
     if (typeof rec.statusCode === 'number' && (rec.statusCode === 401 || rec.statusCode === 403)) {
       return rec.statusCode;
     }
@@ -123,6 +123,28 @@ export async function createRazorpayOrder(params: {
     }
     throw new RazorpayGatewayError(`Razorpay order creation failed: ${desc}`, 502);
   }
+}
+
+export async function fetchRazorpayPayment(paymentId: string): Promise<{
+  id: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: string;
+  method?: string;
+} | null> {
+  const { configured } = getRazorpayCredentials();
+  if (!configured || !paymentId.trim()) return null;
+  const client = getRazorpayClient();
+  const payment = await client.payments.fetch(paymentId.trim());
+  return {
+    id: String(payment.id),
+    order_id: String(payment.order_id || ''),
+    amount: Number(payment.amount || 0),
+    currency: String(payment.currency || 'INR').toUpperCase(),
+    status: String(payment.status || ''),
+    method: payment.method ? String(payment.method) : undefined,
+  };
 }
 
 export function verifyRazorpayPaymentSignature(params: {

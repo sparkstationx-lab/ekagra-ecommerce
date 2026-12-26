@@ -2,222 +2,66 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  Heart,
   Minus,
   Plus,
   ShieldCheck,
-  Star,
+  ShoppingBag,
   Truck,
 } from 'lucide-react';
-import type { Product, Review } from '../types';
-import { formatDateIN, formatINR, getDiscountPercent, updateSeoForPage } from '../lib/format';
-import {
-  FRONTEND_REVIEWS,
-  calculateFrontendCheckout,
-  formatEstimatedDeliveryWindow,
-} from '../lib/frontendStore';
-import { ApiError, apiRequest } from '../lib/api';
+import type { Product } from '../types';
+import { formatINR, getDiscountPercent } from '../lib/format';
 import { CalendarSlider, resolveCalendarSlides } from './CalendarSlider';
 
 interface ProductDetailViewProps {
   product: Product;
-  relatedProducts: Product[];
-  isWished: boolean;
-  userName?: string;
-  authToken?: string | null;
   onBack: () => void;
-  onSelectProduct: (p: Product) => void;
-  onAddToCart: (opts: {
-    product: Product;
-    quantity: number;
-    selectedSize: string;
-    selectedPaper: string;
-    selectedDesign: string;
-  }) => void;
-  onBuyNow: (opts: {
-    product: Product;
-    quantity: number;
-    selectedSize: string;
-    selectedPaper: string;
-    selectedDesign: string;
-  }) => void;
-  onToggleWishlist: (productId: string) => void;
-  onProductUpdated: (updated: Product) => void;
+  onAddToCart: (
+    product: Product,
+    options: { size: string; paper: string; design: string; quantity: number },
+    buyNow?: boolean,
+  ) => void;
 }
 
 export function ProductDetailView({
   product,
-  isWished,
-  userName,
-  authToken,
   onBack,
   onAddToCart,
-  onBuyNow,
-  onToggleWishlist,
-  onProductUpdated,
 }: ProductDetailViewProps) {
-  const [selectedSize, setSelectedSize] = useState(product.sizes[0] || product.dimensions);
-  const [selectedPaper, setSelectedPaper] = useState(product.paperQualities[0] || '300 GSM Archival Matte');
-  const [selectedDesign, setSelectedDesign] = useState(product.designs[0]?.name || 'Standard');
+  const [selectedSize, setSelectedSize] = useState(product.sizes[0] || '');
+  const [selectedPaper, setSelectedPaper] = useState(product.paperQualities[0] || '');
+  const [selectedDesign, setSelectedDesign] = useState(product.designs[0]?.name || '');
   const [quantity, setQuantity] = useState(1);
-
-  const [pinCode, setPinCode] = useState('');
-  const [pinEstimate, setPinEstimate] = useState<{
-    estimatedRange: string;
-    zone: string;
-    codAvailable: boolean;
-  } | null>(null);
-  const [pinError, setPinError] = useState('');
-
-  const [reviews, setReviews] = useState<Review[]>(FRONTEND_REVIEWS);
-  const [loadingReviews, setLoadingReviews] = useState(false);
-  const [revName, setRevName] = useState(userName || '');
-  const [revCity, setRevCity] = useState('');
-  const [revRating, setRevRating] = useState(5);
-  const [revTitle, setRevTitle] = useState('');
-  const [revComment, setRevComment] = useState('');
-  const [revSubmitting, setRevSubmitting] = useState(false);
-  const [revMessage, setRevMessage] = useState<string | null>(null);
+  const [addedFeedback, setAddedFeedback] = useState(false);
 
   useEffect(() => {
-    setSelectedSize(product.sizes[0] || product.dimensions);
-    setSelectedPaper(product.paperQualities[0] || '300 GSM Archival Matte');
-    setSelectedDesign(product.designs[0]?.name || 'Standard');
+    setSelectedSize(product.sizes[0] || '');
+    setSelectedPaper(product.paperQualities[0] || '');
+    setSelectedDesign(product.designs[0]?.name || '');
     setQuantity(1);
-    updateSeoForPage(
-      `${product.name} — Ekagra`,
-      `${product.shortDescription} Buy online in India for ${formatINR(product.price)}.`,
-      product,
-    );
-
-    let active = true;
-    apiRequest<{ product: Product; reviews: Review[] }>(`/api/products/${product.id}`)
-      .then((data) => {
-        if (active && Array.isArray(data.reviews) && data.reviews.length > 0) {
-          setReviews(data.reviews);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoadingReviews(false);
-      });
-    return () => {
-      active = false;
-    };
+    setAddedFeedback(false);
   }, [product]);
 
-  const savedPct = getDiscountPercent(product.price, product.compareAtPrice);
-  const defaultDeliveryDate = (() => {
-    const d1 = new Date(Date.now() + product.deliveryDaysMin * 86400000);
-    const d2 = new Date(Date.now() + product.deliveryDaysMax * 86400000);
-    const fmt = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-    return `${fmt(d1)} – ${fmt(d2)}`;
-  })();
+  const slides = resolveCalendarSlides(product.images, product.id);
+  const isDesk = product.id === 'desk-2027' || product.artworkVariant === 'desk-minimal';
+  const discountPct = getDiscountPercent(product.price, product.compareAtPrice);
+  const isOutOfStock = product.stock <= 0;
+  const maxQty = Math.max(1, Math.min(product.stock, 50));
 
-  const handleCheckPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPinError('');
-    setPinEstimate(null);
-    const cleaned = pinCode.trim();
-    if (!/^[1-9]\d{5}$/.test(cleaned)) {
-      setPinError('Enter a valid 6-digit Indian PIN code (e.g. 474001).');
-      return;
-    }
-    try {
-      const live = await apiRequest<{
-        estimatedRange: string;
-        zone: string;
-        codAvailable: boolean;
-      }>(`/api/shipping/estimate?pin=${encodeURIComponent(cleaned)}`);
-      setPinEstimate({
-        estimatedRange: live.estimatedRange,
-        zone: live.zone,
-        codAvailable: live.codAvailable,
-      });
-    } catch (err) {
-      if (err instanceof ApiError && !err.isUnreachable) {
-        setPinError(err.message);
-        return;
-      }
-      const estimate = calculateFrontendCheckout({
-        items: [
-          {
-            id: product.id,
-            productId: product.id,
-            slug: product.slug,
-            name: product.name,
-            unitPrice: product.price,
-            quantity,
-            selectedSize,
-            selectedPaper,
-            selectedDesign,
-          },
-        ],
-        shippingState: '',
-        shippingPinCode: cleaned,
-        paymentMethod: 'UPI',
-      });
-      const stdMethod = estimate.selectedShippingMethod;
-      setPinEstimate({
-        estimatedRange: formatEstimatedDeliveryWindow(
-          stdMethod.estimatedDaysMin,
-          stdMethod.estimatedDaysMax,
-        ),
-        zone: estimate.shippingZone.name,
-        codAvailable: stdMethod.codEnabled,
-      });
-    }
-  };
-
-  const handleReviewSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRevMessage(null);
-    setRevSubmitting(true);
-    try {
-      const res = await apiRequest<{ review: Review; product: Product }>(
-        `/api/products/${product.id}/reviews`,
-        {
-          method: 'POST',
-          token: authToken,
-          body: {
-            userName: revName,
-            userCity: revCity,
-            rating: revRating,
-            title: revTitle,
-            comment: revComment,
-          },
-        },
-      );
-      setReviews((prev) => [res.review, ...prev]);
-      onProductUpdated(res.product);
-      setRevTitle('');
-      setRevComment('');
-      setRevMessage('Thank you! Your review has been published.');
-    } catch (err) {
-      if (err instanceof ApiError && !err.isUnreachable) {
-        setRevMessage(err.message);
-      } else {
-        const localRev: Review = {
-          id: `rev-${Date.now()}`,
-          productId: product.id,
-          productName: product.name,
-          userName: revName.trim() || 'Verified Buyer',
-          userCity: revCity.trim() || undefined,
-          rating: revRating,
-          title: revTitle.trim() || 'Great 2027 Calendar',
-          comment: revComment.trim(),
-          verifiedPurchase: true,
-          status: 'approved',
-          createdAt: new Date().toISOString(),
-        };
-        setReviews((prev) => [localRev, ...prev]);
-        onProductUpdated({ ...product, reviewCount: product.reviewCount + 1 });
-        setRevTitle('');
-        setRevComment('');
-        setRevMessage('Thank you! Your review has been published.');
-      }
-    } finally {
-      setRevSubmitting(false);
+  const handleAdd = (buyNow = false) => {
+    if (isOutOfStock) return;
+    onAddToCart(
+      product,
+      {
+        size: selectedSize || product.sizes[0] || '',
+        paper: selectedPaper || product.paperQualities[0] || '',
+        design: selectedDesign || product.designs[0]?.name || '',
+        quantity,
+      },
+      buyNow,
+    );
+    if (!buyNow) {
+      setAddedFeedback(true);
+      window.setTimeout(() => setAddedFeedback(false), 1800);
     }
   };
 
@@ -226,165 +70,128 @@ export function ProductDetailView({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-2 text-xs font-semibold text-[#52525B] hover:text-[#18181B] mb-8 transition-colors"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#18181B] mb-6"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>Back to Store</span>
+        <span>Back to Products</span>
       </button>
 
-      {/* Contiguous 2-Column Product Detail Module */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-        {/* Left: Interactive 14-Page Calendar Slider & Specifications */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="rounded-lg overflow-hidden bg-[#F7F2E8] border border-[#E4E4E7]">
-            <CalendarSlider
-              title={product.name}
-              subtitle={`${product.dimensions} · ₹${product.price}`}
-              slides={resolveCalendarSlides(product.images, product.id)}
-              aspectClassName={
-                product.id === 'desk-2027' || product.artworkVariant === 'desk-minimal'
-                  ? 'aspect-[4/3]'
-                  : 'aspect-[3/4] sm:aspect-[4/4.6]'
-              }
-            />
-          </div>
-
-          {/* Print Specifications Table */}
-          <div className="bg-white border border-[#E4E4E7] rounded-lg p-6">
-            <h2 className="font-serif text-2xl font-semibold text-[#18181B] mb-4">
-              Edition Specifications
-            </h2>
-            <p className="text-sm text-[#52525B] leading-relaxed mb-6">{product.description}</p>
-
-            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 border-t border-[#E4E4E7] text-xs">
-              <div>
-                <dt className="text-[#71717A]">Dimensions</dt>
-                <dd className="font-semibold text-[#18181B] mt-1">{product.dimensions}</dd>
-              </div>
-              <div>
-                <dt className="text-[#71717A]">Pages</dt>
-                <dd className="font-mono font-semibold text-[#18181B] mt-1">{product.pageCount} Leaves</dd>
-              </div>
-              <div>
-                <dt className="text-[#71717A]">SKU</dt>
-                <dd className="font-mono font-semibold text-[#18181B] mt-1">{product.sku}</dd>
-              </div>
-              <div>
-                <dt className="text-[#71717A]">Availability</dt>
-                <dd className="font-semibold text-[#18181B] mt-1">
-                  {product.stock > 0 ? `In Stock (${product.stock})` : 'Out of Stock'}
-                </dd>
-              </div>
-            </dl>
-          </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+        {/* Product Image Slider */}
+        <div className="lg:col-span-6 bg-[#F7F2E8] border border-[#E4E4E7] rounded-xl overflow-hidden">
+          <CalendarSlider
+            title={product.name}
+            subtitle={`${product.dimensions} · ${formatINR(product.price)}`}
+            slides={slides}
+            aspectClassName={isDesk ? 'aspect-[4/3]' : 'aspect-[3/4]'}
+          />
         </div>
 
-        {/* Right: Sticky Purchase Module */}
-        <div className="lg:col-span-5 lg:sticky lg:top-24 bg-white border border-[#E4E4E7] rounded-lg p-6 sm:p-7 space-y-6">
-          <div>
-            <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
-              <span>{product.categoryName}</span>
-              <span className="inline-flex items-center gap-1 font-mono text-[#18181B]">
-                <Star className="w-3.5 h-3.5 fill-[#926C15] text-[#926C15]" />
-                {product.rating.toFixed(1)} ({product.reviewCount} reviews)
-              </span>
+        {/* Product Info & Purchase Controls */}
+        <div className="lg:col-span-6 space-y-6">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[#71717A]">
+              <span>SKU: {product.sku}</span>
+              <span>·</span>
+              {isOutOfStock ? (
+                <span className="font-sans font-semibold text-rose-700">Out of Stock</span>
+              ) : (
+                <span className="font-sans font-semibold text-emerald-700">
+                  In Stock ({product.stock} left)
+                </span>
+              )}
             </div>
-            <h1 className="font-serif text-3xl font-semibold text-[#18181B] mt-2 leading-tight">
+
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#18181B] leading-tight">
               {product.name}
             </h1>
 
-            <div className="mt-4 flex items-baseline gap-3 font-mono tabular-nums">
-              <span className="text-2xl font-semibold text-[#18181B]">{formatINR(product.price)}</span>
-              {savedPct > 0 && (
+            <p className="text-sm sm:text-[15px] text-[#52525B] leading-relaxed">
+              {product.description}
+            </p>
+
+            <div className="flex flex-wrap items-baseline gap-3 pt-2">
+              <span className="font-mono text-3xl font-bold text-[#18181B] tabular-nums">
+                {formatINR(product.price)}
+              </span>
+              {product.compareAtPrice > product.price && (
                 <>
-                  <span className="text-sm text-[#71717A] line-through">
+                  <span className="font-mono text-base text-[#71717A] line-through tabular-nums">
                     {formatINR(product.compareAtPrice)}
                   </span>
-                  <span className="text-xs font-semibold text-[#1E3A8A]">Save {savedPct}%</span>
+                  {discountPct > 0 && (
+                    <span className="text-xs font-semibold text-emerald-700">
+                      Save {discountPct}%
+                    </span>
+                  )}
                 </>
               )}
-            </div>
-            <p className="text-xs text-[#71717A] mt-1">Inclusive of 12% GST · Free shipping above ₹499</p>
-          </div>
-
-          {/* Size Selector */}
-          <div>
-            <div className="text-xs font-semibold text-[#18181B] mb-2">Calendar Size</div>
-            <div className="flex flex-wrap gap-2">
-              {product.sizes.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setSelectedSize(sz)}
-                  className={`px-3 py-2 text-xs font-medium rounded-md border transition-colors ${
-                    selectedSize === sz
-                      ? 'border-[#18181B] bg-[#18181B] text-white'
-                      : 'border-[#D4D4D8] bg-white text-[#18181B] hover:border-[#18181B]'
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
+              <span className="text-xs text-[#71717A]">
+                Incl. {product.gstRate ?? 12}% GST
+              </span>
             </div>
           </div>
 
-          {/* Paper Quality Selector */}
-          <div>
-            <div className="text-xs font-semibold text-[#18181B] mb-2">Paper Quality</div>
-            <div className="flex flex-wrap gap-2">
-              {product.paperQualities.map((pq) => (
-                <button
-                  key={pq}
-                  type="button"
-                  onClick={() => setSelectedPaper(pq)}
-                  className={`px-3 py-2 text-xs font-medium rounded-md border transition-colors ${
-                    selectedPaper === pq
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/5 text-[#1E3A8A]'
-                      : 'border-[#D4D4D8] bg-white text-[#52525B] hover:border-[#18181B]'
-                  }`}
-                >
-                  {pq}
-                </button>
-              ))}
+          {/* Paper Option Selector (if more than 1 option) */}
+          {product.paperQualities.length > 1 && (
+            <div className="space-y-2 pt-4 border-t border-[#E4E4E7]">
+              <label className="text-xs font-semibold text-[#18181B]">Paper Finish</label>
+              <div className="flex flex-wrap gap-2">
+                {product.paperQualities.map((paper) => (
+                  <button
+                    key={paper}
+                    type="button"
+                    onClick={() => setSelectedPaper(paper)}
+                    className={`px-3.5 py-2 text-xs font-medium rounded-md border transition-colors ${
+                      selectedPaper === paper
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-white text-[#18181B] border-[#D4D4D8] hover:border-[#18181B]'
+                    }`}
+                  >
+                    {paper}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Design & Color Swatches */}
-          <div>
-            <div className="text-xs font-semibold text-[#18181B] mb-2">
-              Design Finish: <span className="font-normal text-[#52525B]">{selectedDesign}</span>
+          {/* Specifications */}
+          <dl className="grid grid-cols-2 gap-4 pt-4 border-t border-[#E4E4E7] text-xs">
+            <div>
+              <dt className="text-[#71717A]">Dimensions</dt>
+              <dd className="font-mono font-semibold text-[#18181B] mt-0.5">{product.dimensions}</dd>
             </div>
-            <div className="flex flex-wrap gap-2.5">
-              {product.designs.map((d) => (
-                <button
-                  key={d.name}
-                  type="button"
-                  onClick={() => setSelectedDesign(d.name)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border transition-colors ${
-                    selectedDesign === d.name
-                      ? 'border-[#18181B] text-[#18181B] font-semibold'
-                      : 'border-[#E4E4E7] text-[#52525B] hover:border-[#A1A1AA]'
-                  }`}
-                >
-                  <span
-                    className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: d.hex }}
-                  />
-                  <span>{d.name}</span>
-                </button>
-              ))}
+            <div>
+              <dt className="text-[#71717A]">Pages</dt>
+              <dd className="font-semibold text-[#18181B] mt-0.5">
+                {product.pageCount} pages (front &amp; back)
+              </dd>
             </div>
-          </div>
+            <div>
+              <dt className="text-[#71717A]">Paper Stock</dt>
+              <dd className="font-semibold text-[#18181B] mt-0.5">
+                {selectedPaper || product.paperQualities[0]}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#71717A]">Delivery</dt>
+              <dd className="font-semibold text-[#18181B] mt-0.5">
+                {product.deliveryDaysMin}–{product.deliveryDaysMax} days pan-India
+              </dd>
+            </div>
+          </dl>
 
           {/* Quantity & Actions */}
-          <div className="pt-2 space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="inline-flex items-center border border-[#D4D4D8] rounded-md">
+          <div className="pt-4 border-t border-[#E4E4E7] space-y-4">
+            <div className="flex items-center gap-4">
+              <span className="text-xs font-semibold text-[#18181B]">Quantity</span>
+              <div className="inline-flex items-center border border-[#D4D4D8] rounded-md bg-white">
                 <button
                   type="button"
+                  disabled={isOutOfStock || quantity <= 1}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   aria-label="Decrease quantity"
-                  className="w-10 h-11 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5]"
+                  className="w-9 h-9 inline-flex items-center justify-center hover:bg-[#F4F4F5] disabled:opacity-40"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -393,221 +200,63 @@ export function ProductDetailView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => Math.min(product.stock || 20, q + 1))}
+                  disabled={isOutOfStock || quantity >= maxQty}
+                  onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
                   aria-label="Increase quantity"
-                  className="w-10 h-11 inline-flex items-center justify-center text-[#18181B] hover:bg-[#F4F4F5]"
+                  className="w-9 h-9 inline-flex items-center justify-center hover:bg-[#F4F4F5] disabled:opacity-40"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              <button
-                type="button"
-                disabled={product.stock === 0}
-                onClick={() =>
-                  onAddToCart({ product, quantity, selectedSize, selectedPaper, selectedDesign })
-                }
-                className="flex-1 h-11 px-5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors disabled:opacity-50"
-              >
-                {product.stock > 0 ? 'Add to Cart' : 'Out of Stock'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onToggleWishlist(product.id)}
-                aria-label={isWished ? 'Remove from wishlist' : 'Save to wishlist'}
-                className="w-11 h-11 inline-flex items-center justify-center border border-[#D4D4D8] hover:border-[#18181B] rounded-md transition-colors"
-              >
-                <Heart className={`w-4 h-4 ${isWished ? 'fill-[#1E3A8A] text-[#1E3A8A]' : 'text-[#18181B]'}`} />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              disabled={product.stock === 0}
-              onClick={() =>
-                onBuyNow({ product, quantity, selectedSize, selectedPaper, selectedDesign })
-              }
-              className="w-full h-11 text-sm font-semibold text-[#1E3A8A] bg-[#1E3A8A]/8 hover:bg-[#1E3A8A] hover:text-white border border-[#1E3A8A]/25 rounded-md transition-colors disabled:opacity-50"
-            >
-              Buy Now
-            </button>
-          </div>
-
-          {/* PIN Code Delivery Estimator */}
-          <div className="pt-5 border-t border-[#E4E4E7] space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#18181B]">
-              <Truck className="w-4 h-4 text-[#1E3A8A]" />
-              <span>
-                Estimated Delivery: 5–10 days ({pinEstimate ? pinEstimate.estimatedRange : defaultDeliveryDate})
+              <span className="font-mono text-sm font-semibold text-[#18181B] tabular-nums">
+                Total: {formatINR(product.price * quantity)}
               </span>
             </div>
-            <form onSubmit={handleCheckPin} className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="Enter 6-digit Indian PIN code"
-                className="flex-1 px-3 py-2 text-xs border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B] font-mono"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-semibold bg-[#F4F4F5] hover:bg-[#18181B] hover:text-white text-[#18181B] rounded-md transition-colors"
-              >
-                Check
-              </button>
-            </form>
-            {pinEstimate && (
-              <p className="text-xs text-emerald-700 flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {pinEstimate.zone} · Delivery in 5–10 days ({pinEstimate.estimatedRange}) · COD Available
-                </span>
-              </p>
-            )}
-            {pinError && <p className="text-xs text-rose-600">{pinError}</p>}
 
-            <div className="flex items-center gap-2 text-xs text-[#52525B] pt-1">
-              <ShieldCheck className="w-4 h-4 text-[#52525B] shrink-0" />
-              <span>Ships in crush-proof archival flat mailers · 7-day damage replacement guarantee</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={isOutOfStock}
+                onClick={() => handleAdd(false)}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-h-[48px]"
+              >
+                {addedFeedback ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Added to Cart</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="w-4 h-4" />
+                    <span>{isOutOfStock ? 'Out of Stock' : 'Add to Cart'}</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isOutOfStock}
+                onClick={() => handleAdd(true)}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#18181B] rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-h-[48px]"
+              >
+                <span>Buy Now</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Simple Assurances */}
+          <div className="pt-4 border-t border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#52525B]">
+            <div className="flex items-start gap-2.5">
+              <Truck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
+              <span>Free delivery on orders ₹499 and above (₹49 flat below).</span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
+              <span>Pay via Razorpay (UPI, Cards, Net Banking) or Cash on Delivery.</span>
             </div>
           </div>
         </div>
       </div>
-
-      {/* Customer Ratings & Reviews */}
-      <section className="mt-16 pt-12 border-t border-[#E4E4E7]">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          <div className="lg:col-span-7 space-y-5">
-            <div>
-              <h2 className="font-serif text-3xl font-semibold text-[#18181B]">
-                Customer Ratings & Reviews
-              </h2>
-              <p className="text-sm text-[#52525B] mt-1 font-mono tabular-nums">
-                {product.rating.toFixed(1)} out of 5 · {reviews.length} published review{reviews.length === 1 ? '' : 's'}
-              </p>
-            </div>
-
-            {loadingReviews ? (
-              <p className="text-sm text-[#71717A]">Loading reviews...</p>
-            ) : reviews.length === 0 ? (
-              <div className="p-6 bg-white border border-[#E4E4E7] rounded-lg text-sm text-[#52525B]">
-                No reviews yet for this edition. Be the first to share your impression.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {reviews.map((rev) => (
-                  <div key={rev.id} className="p-5 bg-white border border-[#E4E4E7] rounded-lg">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
-                        {Array.from({ length: rev.rating }).map((_, idx) => (
-                          <Star key={idx} className="w-3.5 h-3.5 fill-[#926C15] text-[#926C15]" />
-                        ))}
-                      </div>
-                      <span className="text-xs text-[#71717A]">{formatDateIN(rev.createdAt)}</span>
-                    </div>
-                    <h3 className="text-sm font-semibold text-[#18181B] mt-2">{rev.title}</h3>
-                    <p className="text-sm text-[#52525B] mt-1.5 leading-relaxed">{rev.comment}</p>
-                    <p className="text-xs text-[#71717A] mt-3">
-                      {rev.userName}
-                      {rev.userCity ? ` · ${rev.userCity}` : ''}
-                      {rev.verifiedPurchase ? ' · Verified Purchase' : ''}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Write a Review Form */}
-          <div className="lg:col-span-5">
-            <form
-              onSubmit={handleReviewSubmit}
-              className="bg-white border border-[#E4E4E7] rounded-lg p-6 space-y-4"
-            >
-              <h3 className="font-serif text-2xl font-semibold text-[#18181B]">Write a Review</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-[#52525B] mb-1">Your Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={revName}
-                    onChange={(e) => setRevName(e.target.value)}
-                    placeholder="e.g., Aarav Sharma"
-                    className="w-full px-3 py-2 text-sm border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#52525B] mb-1">City</label>
-                  <input
-                    type="text"
-                    value={revCity}
-                    onChange={(e) => setRevCity(e.target.value)}
-                    placeholder="e.g., Bengaluru"
-                    className="w-full px-3 py-2 text-sm border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#52525B] mb-1.5">Rating</label>
-                <div className="flex items-center gap-1.5">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setRevRating(star)}
-                      className="p-1"
-                      aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
-                    >
-                      <Star
-                        className={`w-5 h-5 ${
-                          star <= revRating ? 'fill-[#926C15] text-[#926C15]' : 'text-[#D4D4D8]'
-                        }`}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#52525B] mb-1">Headline</label>
-                <input
-                  type="text"
-                  value={revTitle}
-                  onChange={(e) => setRevTitle(e.target.value)}
-                  placeholder="Summary of your experience"
-                  className="w-full px-3 py-2 text-sm border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#52525B] mb-1">Review *</label>
-                <textarea
-                  rows={3}
-                  required
-                  value={revComment}
-                  onChange={(e) => setRevComment(e.target.value)}
-                  placeholder="How is the paper stock, print sharpness, and binding?"
-                  className="w-full px-3 py-2 text-sm border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#18181B]"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={revSubmitting}
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md transition-colors disabled:opacity-60"
-              >
-                {revSubmitting ? 'Submitting...' : 'Publish Review'}
-              </button>
-              {revMessage && <p className="text-xs text-[#1E3A8A]">{revMessage}</p>}
-            </form>
-          </div>
-        </div>
-      </section>
     </div>
   );
 }

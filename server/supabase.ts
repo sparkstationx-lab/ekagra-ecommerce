@@ -1,29 +1,17 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type {
-  Category,
-  ContactMessage,
-  Coupon,
-  GstSettings,
-  NewsletterSubscriber,
-  Order,
-  PaymentTransaction,
-  Product,
-  Review,
-  ShippingZone,
-} from '../src/types.ts';
+import type { Order, PaymentTransaction, Product } from '../src/types.ts';
 import type { StoreDatabase } from './store.ts';
 import { INITIAL_PRODUCTS } from './seed.ts';
 
 function getSupabaseEnv() {
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-  return { url, serviceRoleKey, anonKey };
+  return { url, serviceRoleKey };
 }
 
 export function isSupabaseServerConfigured(): boolean {
-  const { url, serviceRoleKey, anonKey } = getSupabaseEnv();
-  return Boolean(url && (serviceRoleKey || anonKey));
+  const { url, serviceRoleKey } = getSupabaseEnv();
+  return Boolean(url && serviceRoleKey);
 }
 
 let cachedClient: SupabaseClient | null = null;
@@ -45,104 +33,47 @@ export function getSupabaseAdmin(): SupabaseClient | null {
   return cachedClient;
 }
 
-export async function verifySupabaseJwt(token: string): Promise<{
-  id: string;
-  email: string;
-  name: string;
-  role: 'customer' | 'manager' | 'admin';
-} | null> {
-  const client = getSupabaseAdmin();
-  if (!client || !token) return null;
-  try {
-    const { data, error } = await client.auth.getUser(token);
-    if (error || !data?.user?.email) return null;
-
-    const { data: profile } = await client
-      .from('profiles')
-      .select('role, full_name')
-      .eq('id', data.user.id)
-      .maybeSingle();
-
-    const role =
-      profile?.role === 'admin' || profile?.role === 'manager' ? profile.role : 'customer';
-    const name =
-      profile?.full_name ||
-      String(
-        data.user.user_metadata?.full_name ||
-          data.user.user_metadata?.name ||
-          data.user.email.split('@')[0],
-      );
-
-    return {
-      id: data.user.id,
-      email: data.user.email.toLowerCase(),
-      name,
-      role,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function uploadProductImageToSupabase(
-  fileName: string,
-  buffer: Buffer,
-  mimeType: string,
-): Promise<string | null> {
+export async function adjustProductStockInSupabase(params: {
+  productId: string;
+  delta: number;
+  reason: 'order_placed' | 'order_cancelled' | 'order_refunded' | 'manual_adjustment' | 'restock';
+  referenceId?: string;
+  note?: string;
+  actorEmail?: string;
+}): Promise<{ ok: boolean; newStock?: number; error?: string }> {
   const supa = getSupabaseAdmin();
-  if (!supa) return null;
-  try {
-    const { error } = await supa.storage
-      .from('product-images')
-      .upload(fileName, buffer, { contentType: mimeType, upsert: false });
-    if (error) {
-      console.error('[Supabase Storage] Upload failed:', error.message);
-      return null;
-    }
-    const { data } = supa.storage.from('product-images').getPublicUrl(fileName);
-    return data?.publicUrl || null;
-  } catch (err) {
-    console.error('[Supabase Storage] Upload exception:', err instanceof Error ? err.message : err);
-    return null;
-  }
-}
+  if (!supa) return { ok: true };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export async function syncCategoryToSupabase(category: Category): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
   try {
-    await supa.from('categories').upsert({
-      id: category.id,
-      slug: category.slug,
-      name: category.name,
-      tagline: category.tagline,
-      description: category.description,
-      image_url: category.imageUrl || null,
-      artwork_variant: category.artworkVariant || null,
-      display_order: category.displayOrder,
+    const { data, error } = await supa.rpc('adjust_product_stock', {
+      p_product_id: params.productId,
+      p_delta: params.delta,
+      p_reason: params.reason,
+      p_reference_id: params.referenceId || null,
+      p_note: params.note || '',
+      p_actor_email: params.actorEmail || 'system',
     });
+    if (error) {
+      console.error('[Supabase RPC] adjust_product_stock failed:', error.message);
+      return { ok: false, error: error.message };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: true,
+      newStock: row && typeof row.new_stock === 'number' ? row.new_stock : undefined,
+    };
   } catch (err) {
-    console.error('[Supabase Sync] Category failed:', err instanceof Error ? err.message : err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Supabase RPC] adjust_product_stock exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
-export async function deleteCategoryFromSupabase(categoryId: string): Promise<void> {
+export async function syncProductToSupabase(product: Product): Promise<boolean> {
   const supa = getSupabaseAdmin();
-  if (!supa) return;
+  if (!supa) return false;
   try {
-    await supa.from('categories').delete().eq('id', categoryId);
-  } catch (err) {
-    console.error('[Supabase Sync] Category delete failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncProductToSupabase(product: Product): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('products').upsert({
+    const { error } = await supa.from('products').upsert({
       id: product.id,
       slug: product.slug,
       sku: product.sku,
@@ -162,60 +93,56 @@ export async function syncProductToSupabase(product: Product): Promise<void> {
       artwork_variant: product.artworkVariant || null,
       hsn_code: product.hsnCode || '4910',
       gst_rate: product.gstRate ?? 12,
-      rating: product.rating,
-      review_count: product.reviewCount,
       stock: product.stock,
-      low_stock_threshold: product.lowStockThreshold ?? 15,
+      low_stock_threshold: product.lowStockThreshold ?? 20,
       status: product.status || 'published',
-      is_featured: product.isFeatured,
-      is_best_seller: product.isBestSeller,
-      is_new_arrival: product.isNewArrival,
-      is_seasonal_offer: product.isSeasonalOffer,
       delivery_days_min: product.deliveryDaysMin,
       delivery_days_max: product.deliveryDaysMax,
     });
+    if (error) {
+      console.error('[Supabase Sync] Product failed:', error.message);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[Supabase Sync] Product failed:', err instanceof Error ? err.message : err);
+    console.error('[Supabase Sync] Product exception:', err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
-export async function deleteProductFromSupabase(productId: string): Promise<void> {
+export async function syncOrderToSupabase(order: Order): Promise<{ ok: boolean; error?: string }> {
   const supa = getSupabaseAdmin();
-  if (!supa) return;
+  if (!supa) return { ok: false, error: 'Supabase service credentials not configured.' };
   try {
-    await supa.from('products').delete().eq('id', productId);
-  } catch (err) {
-    console.error('[Supabase Sync] Product delete failed:', err instanceof Error ? err.message : err);
-  }
-}
+    const storeState = (process.env.STORE_ORIGIN_STATE || 'Madhya Pradesh').trim().toLowerCase();
+    const shipState = (order.shippingAddress.state || '').trim().toLowerCase();
+    const isIntraState = shipState === storeState;
+    const taxableAmount = Math.max(0, order.subtotal - order.gstAmount);
+    const halfGst = Math.round(order.gstAmount / 2);
 
-export async function syncOrderToSupabase(order: Order): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('orders').upsert({
+    const { error: orderErr } = await supa.from('orders').upsert({
       id: order.id,
       order_number: order.orderNumber,
-      user_id: order.userId && UUID_RE.test(order.userId) ? order.userId : null,
+      user_id: null,
       customer_name: order.customerName,
-      customer_email: order.customerEmail,
+      customer_email: order.customerEmail || '',
       customer_phone: order.customerPhone,
       shipping_address: order.shippingAddress,
       billing_address: order.billingAddress || order.shippingAddress,
-      customer_gstin: order.customerGstin || null,
+      customer_gstin: null,
       subtotal: order.subtotal,
-      discount: order.discount,
-      coupon_code: order.couponCode || null,
-      shipping_zone_name: order.shippingZoneName || null,
-      shipping_method_name: order.shippingMethodName || null,
+      discount: order.discount || 0,
+      coupon_code: null,
+      shipping_zone_name: 'Pan-India',
+      shipping_method_name: order.shippingFee === 0 ? 'Free Standard Delivery' : 'Standard Delivery',
       shipping_fee: order.shippingFee,
-      cod_fee: order.codFee,
-      taxable_amount: order.taxableAmount ?? Math.max(0, order.subtotal - order.discount),
-      gst_type: order.gstType || 'IGST',
-      gst_rate: order.gstRate ?? 12,
-      cgst_amount: order.cgstAmount ?? 0,
-      sgst_amount: order.sgstAmount ?? 0,
-      igst_amount: order.igstAmount ?? order.gstAmount,
+      cod_fee: order.codFee || 0,
+      taxable_amount: taxableAmount,
+      gst_type: isIntraState ? 'CGST+SGST' : 'IGST',
+      gst_rate: 12,
+      cgst_amount: isIntraState ? halfGst : 0,
+      sgst_amount: isIntraState ? order.gstAmount - halfGst : 0,
+      igst_amount: isIntraState ? 0 : order.gstAmount,
       gst_amount: order.gstAmount,
       total_amount: order.totalAmount,
       payment_method: order.paymentMethod,
@@ -228,15 +155,20 @@ export async function syncOrderToSupabase(order: Order): Promise<void> {
       estimated_delivery: order.estimatedDelivery,
       refund_amount: order.refundAmount ?? 0,
       refund_status: order.refundStatus || 'None',
-      stock_deducted: order.stockDeducted ?? true,
-      coupon_counted: order.couponCounted ?? false,
+      stock_deducted: Boolean(order.stockDeducted),
+      coupon_counted: false,
       timeline: order.timeline,
-      email_confirmation_sent: order.emailConfirmationSent,
+      email_confirmation_sent: false,
       created_at: order.createdAt,
     });
 
+    if (orderErr) {
+      console.error('[Supabase Sync] Order failed:', orderErr.message);
+      return { ok: false, error: orderErr.message };
+    }
+
     if (Array.isArray(order.items) && order.items.length > 0) {
-      await supa.from('order_items').upsert(
+      const { error: itemsErr } = await supa.from('order_items').upsert(
         order.items.map((item) => ({
           id: item.id,
           order_id: order.id,
@@ -251,31 +183,25 @@ export async function syncOrderToSupabase(order: Order): Promise<void> {
           selected_design: item.selectedDesign || '',
         })),
       );
+      if (itemsErr) {
+        console.error('[Supabase Sync] Order items failed:', itemsErr.message);
+        return { ok: false, error: itemsErr.message };
+      }
     }
 
-    if (Array.isArray(order.notes) && order.notes.length > 0) {
-      await supa.from('order_notes').upsert(
-        order.notes.map((n) => ({
-          id: n.id,
-          order_id: order.id,
-          author_name: n.authorName,
-          author_role: n.authorRole,
-          note: n.note,
-          is_customer_visible: n.isCustomerVisible,
-          created_at: n.createdAt,
-        })),
-      );
-    }
+    return { ok: true };
   } catch (err) {
-    console.error('[Supabase Sync] Order failed:', err instanceof Error ? err.message : err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[Supabase Sync] Order exception:', msg);
+    return { ok: false, error: msg };
   }
 }
 
-export async function syncTransactionToSupabase(tx: PaymentTransaction): Promise<void> {
+export async function syncTransactionToSupabase(tx: PaymentTransaction): Promise<boolean> {
   const supa = getSupabaseAdmin();
-  if (!supa) return;
+  if (!supa) return false;
   try {
-    await supa.from('payment_transactions').upsert(
+    const { error } = await supa.from('payment_transactions').upsert(
       {
         id: tx.id,
         order_id: tx.orderId,
@@ -296,8 +222,14 @@ export async function syncTransactionToSupabase(tx: PaymentTransaction): Promise
         onConflict: tx.gatewayPaymentId ? 'gateway_payment_id' : 'id',
       },
     );
+    if (error) {
+      console.error('[Supabase Sync] Transaction failed:', error.message);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[Supabase Sync] Transaction failed:', err instanceof Error ? err.message : err);
+    console.error('[Supabase Sync] Transaction exception:', err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -305,18 +237,24 @@ export async function syncWebhookEventToSupabase(params: {
   eventId: string;
   eventType: string;
   payload: unknown;
-}): Promise<void> {
+}): Promise<boolean> {
   const supa = getSupabaseAdmin();
-  if (!supa) return;
+  if (!supa) return false;
   try {
-    await supa.from('webhook_events').upsert({
+    const { error } = await supa.from('webhook_events').upsert({
       event_id: params.eventId,
       provider: 'razorpay',
       event_type: params.eventType,
       payload: params.payload as Record<string, unknown>,
     });
+    if (error) {
+      console.error('[Supabase Sync] Webhook event failed:', error.message);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[Supabase Sync] Webhook event failed:', err instanceof Error ? err.message : err);
+    console.error('[Supabase Sync] Webhook event exception:', err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -329,11 +267,11 @@ export async function syncRefundToSupabase(params: {
   status: 'pending' | 'processed' | 'failed';
   reason: string;
   initiatedByEmail: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const supa = getSupabaseAdmin();
-  if (!supa) return;
+  if (!supa) return false;
   try {
-    await supa.from('refunds').upsert(
+    const { error } = await supa.from('refunds').upsert(
       {
         order_id: params.orderId,
         payment_transaction_id: params.paymentTransactionId || null,
@@ -347,162 +285,14 @@ export async function syncRefundToSupabase(params: {
       },
       { onConflict: 'gateway_refund_id' },
     );
-  } catch (err) {
-    console.error('[Supabase Sync] Refund failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncCouponToSupabase(coupon: Coupon): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('coupons').upsert({
-      id: coupon.id,
-      code: coupon.code,
-      description: coupon.description,
-      type: coupon.type,
-      value: coupon.value,
-      min_order_amount: coupon.minOrderAmount,
-      max_discount: coupon.maxDiscount,
-      usage_limit: coupon.usageLimit ?? null,
-      usage_count: coupon.usageCount,
-      active: coupon.active,
-      expires_at: coupon.expiresAt || null,
-    });
-  } catch (err) {
-    console.error('[Supabase Sync] Coupon failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function deleteCouponFromSupabase(couponId: string): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('coupons').delete().eq('id', couponId);
-  } catch (err) {
-    console.error('[Supabase Sync] Coupon delete failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncShippingZoneToSupabase(zone: ShippingZone): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('shipping_zones').upsert({
-      id: zone.id,
-      name: zone.name,
-      states: zone.states,
-      pin_prefixes: zone.pinPrefixes,
-      is_default: zone.isDefault,
-      priority: zone.priority,
-      active: zone.active,
-    });
-    if (zone.methods.length > 0) {
-      await supa.from('shipping_methods').upsert(
-        zone.methods.map((m) => ({
-          id: m.id,
-          zone_id: zone.id,
-          name: m.name,
-          description: m.description,
-          method_type: m.methodType,
-          rate: m.rate,
-          free_shipping_min_order: m.freeShippingMinOrder ?? null,
-          cod_enabled: m.codEnabled,
-          cod_fee: m.codFee,
-          estimated_days_min: m.estimatedDaysMin,
-          estimated_days_max: m.estimatedDaysMax,
-          active: m.active,
-        })),
-      );
+    if (error) {
+      console.error('[Supabase Sync] Refund failed:', error.message);
+      return false;
     }
+    return true;
   } catch (err) {
-    console.error('[Supabase Sync] Shipping zone failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function deleteShippingZoneFromSupabase(zoneId: string): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('shipping_zones').delete().eq('id', zoneId);
-  } catch (err) {
-    console.error('[Supabase Sync] Shipping zone delete failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncGstSettingsToSupabase(gst: GstSettings): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('gst_settings').upsert({
-      id: 1,
-      store_state: gst.storeState,
-      store_gstin: gst.storeGstin,
-      legal_name: gst.legalName,
-      default_gst_rate: gst.defaultGstRate,
-      default_hsn_code: gst.defaultHsnCode,
-      prices_include_gst: gst.pricesIncludeGst,
-      gst_enabled: gst.gstEnabled,
-      updated_at: gst.updatedAt,
-    });
-  } catch (err) {
-    console.error('[Supabase Sync] GST settings failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncReviewToSupabase(review: Review): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('reviews').upsert({
-      id: review.id,
-      product_id: review.productId,
-      product_name: review.productName,
-      user_id: review.userId && UUID_RE.test(review.userId) ? review.userId : null,
-      user_name: review.userName,
-      user_city: review.userCity || 'India',
-      rating: review.rating,
-      title: review.title,
-      comment: review.comment,
-      verified_purchase: review.verifiedPurchase,
-      status: review.status,
-      created_at: review.createdAt,
-    });
-  } catch (err) {
-    console.error('[Supabase Sync] Review failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncContactMessageToSupabase(msg: ContactMessage): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('contact_messages').upsert({
-      id: msg.id,
-      name: msg.name,
-      email: msg.email,
-      phone: msg.phone || '',
-      subject: msg.subject,
-      message: msg.message,
-      status: msg.status,
-      created_at: msg.createdAt,
-    });
-  } catch (err) {
-    console.error('[Supabase Sync] Contact failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-export async function syncNewsletterToSupabase(sub: NewsletterSubscriber): Promise<void> {
-  const supa = getSupabaseAdmin();
-  if (!supa) return;
-  try {
-    await supa.from('newsletter_subscribers').upsert({
-      id: sub.id,
-      email: sub.email,
-      created_at: sub.createdAt,
-    });
-  } catch (err) {
-    console.error('[Supabase Sync] Newsletter failed:', err instanceof Error ? err.message : err);
+    console.error('[Supabase Sync] Refund exception:', err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -512,280 +302,137 @@ export async function hydrateStoreFromSupabase(db: StoreDatabase): Promise<boole
 
   try {
     let hydrated = false;
-    const [
-      { data: categories },
-      { data: products },
-      { data: coupons },
-      { data: zones },
-      { data: methods },
-      { data: gstRow },
-      { data: orders },
-      { data: transactions },
-      { data: reviews },
-    ] = await Promise.all([
-      supa.from('categories').select('*').order('display_order', { ascending: true }),
-      supa.from('products').select('*'),
-      supa.from('coupons').select('*'),
-      supa.from('shipping_zones').select('*').order('priority', { ascending: true }),
-      supa.from('shipping_methods').select('*'),
-      supa.from('gst_settings').select('*').eq('id', 1).maybeSingle(),
-      supa.from('orders').select('*, order_items(*), order_notes(*)').order('created_at', { ascending: false }).limit(500),
-      supa.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(500),
-      supa.from('reviews').select('*').order('created_at', { ascending: false }),
-    ]);
-
-    if (categories && categories.length > 0) {
-      db.categories = categories.map((c) => ({
-        id: String(c.id),
-        slug: String(c.slug),
-        name: String(c.name),
-        tagline: String(c.tagline || ''),
-        description: String(c.description || ''),
-        imageUrl: c.image_url ? String(c.image_url) : undefined,
-        artworkVariant: c.artwork_variant || undefined,
-        displayOrder: Number(c.display_order ?? 0),
-      }));
-      hydrated = true;
-    } else {
-      for (const cat of db.categories) void syncCategoryToSupabase(cat);
-    }
+    const [{ data: products }, { data: orders }, { data: transactions }, { data: webhooks }] =
+      await Promise.all([
+        supa.from('products').select('*'),
+        supa.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }).limit(500),
+        supa.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(500),
+        supa.from('webhook_events').select('event_id, event_type, processed_at').order('processed_at', { ascending: false }).limit(500),
+      ]);
 
     if (products && products.length > 0) {
-      db.products = products.map((p) => ({
-        id: String(p.id),
-        slug: String(p.slug),
-        sku: String(p.sku),
-        name: String(p.name),
-        categorySlug: String(p.category_slug),
-        categoryName: String(p.category_name),
-        shortDescription: String(p.short_description || ''),
-        description: String(p.description || ''),
-        price: Number(p.price ?? 0),
-        compareAtPrice: Number(p.compare_at_price ?? 0),
-        dimensions: String(p.dimensions || ''),
-        sizes: Array.isArray(p.sizes) ? p.sizes : [],
-        paperQualities: Array.isArray(p.paper_qualities) ? p.paper_qualities : [],
-        pageCount: Number(p.page_count ?? 14),
-        designs: Array.isArray(p.designs) ? p.designs : [],
-        images: Array.isArray(p.images) ? p.images : [],
-        artworkVariant: p.artwork_variant || undefined,
-        hsnCode: String(p.hsn_code || '4910'),
-        gstRate: Number(p.gst_rate ?? 12),
-        rating: Number(p.rating ?? 5),
-        reviewCount: Number(p.review_count ?? 0),
-        stock: Number(p.stock ?? 0),
-        lowStockThreshold: Number(p.low_stock_threshold ?? 15),
-        status: p.status === 'draft' || p.status === 'archived' ? p.status : 'published',
-        isFeatured: Boolean(p.is_featured),
-        isBestSeller: Boolean(p.is_best_seller),
-        isNewArrival: Boolean(p.is_new_arrival),
-        isSeasonalOffer: Boolean(p.is_seasonal_offer),
-        deliveryDaysMin: Number(p.delivery_days_min ?? 5),
-        deliveryDaysMax: Number(p.delivery_days_max ?? 10),
-        createdAt: String(p.created_at || new Date().toISOString()),
-      }));
-      hydrated = true;
-      const deskSeed = INITIAL_PRODUCTS.find((p) => p.id === 'desk-2027');
-      if (deskSeed && !db.products.some((p) => p.id === deskSeed.id)) {
-        db.products.push(structuredClone(deskSeed));
-        void syncProductToSupabase(deskSeed);
-      }
-    } else {
-      for (const prod of db.products) void syncProductToSupabase(prod);
-    }
-
-    if (coupons && coupons.length > 0) {
-      db.coupons = coupons.map((c) => ({
-        id: String(c.id),
-        code: String(c.code),
-        description: String(c.description || ''),
-        type: c.type === 'flat' ? 'flat' : 'percent',
-        value: Number(c.value ?? 0),
-        minOrderAmount: Number(c.min_order_amount ?? 0),
-        maxDiscount: Number(c.max_discount ?? 0),
-        usageLimit: c.usage_limit === null ? null : Number(c.usage_limit),
-        usageCount: Number(c.usage_count ?? 0),
-        active: Boolean(c.active),
-        expiresAt: String(c.expires_at || '2027-12-31'),
-      }));
+      db.products = products.map((p) => {
+        const seed = INITIAL_PRODUCTS.find((s) => s.id === String(p.id));
+        const rawImages = Array.isArray(p.images) ? p.images.map(String) : [];
+        return {
+          id: String(p.id),
+          slug: String(p.slug),
+          sku: String(p.sku),
+          name: String(p.name),
+          categorySlug: String(p.category_slug),
+          categoryName: String(p.category_name),
+          shortDescription: String(p.short_description || ''),
+          description: String(p.description || ''),
+          price: Number(p.price),
+          compareAtPrice: Number(p.compare_at_price || 0),
+          dimensions: String(p.dimensions || ''),
+          sizes: Array.isArray(p.sizes) ? p.sizes.map(String) : [],
+          paperQualities: Array.isArray(p.paper_qualities) ? p.paper_qualities.map(String) : [],
+          pageCount: Number(p.page_count || 14),
+          designs: Array.isArray(p.designs) ? p.designs : [],
+          images: rawImages.length > 0 ? rawImages : seed?.images || [],
+          artworkVariant: p.artwork_variant || seed?.artworkVariant,
+          hsnCode: String(p.hsn_code || '4910'),
+          gstRate: Number(p.gst_rate ?? 12),
+          stock: Number(p.stock ?? 0),
+          lowStockThreshold: Number(p.low_stock_threshold ?? 20),
+          status: p.status === 'draft' || p.status === 'archived' ? p.status : 'published',
+          deliveryDaysMin: Number(p.delivery_days_min ?? 5),
+          deliveryDaysMax: Number(p.delivery_days_max ?? 10),
+          createdAt: String(p.created_at || new Date().toISOString()),
+        };
+      });
       hydrated = true;
     } else {
-      for (const c of db.coupons) void syncCouponToSupabase(c);
-    }
-
-    if (zones && zones.length > 0) {
-      const methodsList = Array.isArray(methods) ? methods : [];
-      db.shippingZones = zones.map((z) => ({
-        id: String(z.id),
-        name: String(z.name),
-        states: Array.isArray(z.states) ? z.states : [],
-        pinPrefixes: Array.isArray(z.pin_prefixes) ? z.pin_prefixes : [],
-        isDefault: Boolean(z.is_default),
-        priority: Number(z.priority ?? 10),
-        active: Boolean(z.active),
-        methods: methodsList
-          .filter((m) => m.zone_id === z.id)
-          .map((m) => ({
-            id: String(m.id),
-            zoneId: String(m.zone_id),
-            name: String(m.name),
-            description: String(m.description || ''),
-            methodType:
-              m.method_type === 'free_shipping' || m.method_type === 'express'
-                ? m.method_type
-                : 'flat_rate',
-            rate: Number(m.rate ?? 0),
-            freeShippingMinOrder:
-              m.free_shipping_min_order === null ? null : Number(m.free_shipping_min_order),
-            codEnabled: Boolean(m.cod_enabled),
-            codFee: Number(m.cod_fee ?? 0),
-            estimatedDaysMin: Number(m.estimated_days_min ?? 5),
-            estimatedDaysMax: Number(m.estimated_days_max ?? 10),
-            active: Boolean(m.active),
-          })),
-      }));
-      hydrated = true;
-    } else {
-      for (const z of db.shippingZones) void syncShippingZoneToSupabase(z);
-    }
-
-    if (gstRow) {
-      db.gstSettings = {
-        storeState: String(gstRow.store_state || 'Madhya Pradesh'),
-        storeGstin: String(gstRow.store_gstin || ''),
-        legalName: String(gstRow.legal_name || 'Ekagra Print & Publishing'),
-        defaultGstRate: Number(gstRow.default_gst_rate ?? 12),
-        defaultHsnCode: String(gstRow.default_hsn_code || '4910'),
-        pricesIncludeGst: Boolean(gstRow.prices_include_gst),
-        gstEnabled: Boolean(gstRow.gst_enabled),
-        updatedAt: String(gstRow.updated_at || new Date().toISOString()),
-      };
-      hydrated = true;
-    } else {
-      void syncGstSettingsToSupabase(db.gstSettings);
+      for (const p of db.products) void syncProductToSupabase(p);
     }
 
     if (orders && orders.length > 0) {
-      const existingIds = new Set(db.orders.map((o) => o.id));
-      for (const row of orders) {
-        if (existingIds.has(String(row.id))) continue;
-        const rawItems = Array.isArray(row.order_items) ? row.order_items : [];
-        const rawNotes = Array.isArray(row.order_notes) ? row.order_notes : [];
-        db.orders.push({
-          id: String(row.id),
-          orderNumber: String(row.order_number),
-          userId: row.user_id ? String(row.user_id) : null,
-          customerName: String(row.customer_name),
-          customerEmail: String(row.customer_email),
-          customerPhone: String(row.customer_phone),
-          shippingAddress: row.shipping_address,
-          billingAddress: row.billing_address || row.shipping_address,
-          customerGstin: row.customer_gstin || null,
-          items: rawItems.map((it: Record<string, unknown>) => ({
-            id: String(it.id),
-            productId: String(it.product_id),
-            slug: String(it.slug || it.product_id),
-            name: String(it.name),
-            image: it.image ? String(it.image) : undefined,
-            unitPrice: Number(it.unit_price ?? 0),
-            quantity: Number(it.quantity ?? 1),
-            selectedSize: String(it.selected_size || ''),
-            selectedPaper: String(it.selected_paper || ''),
-            selectedDesign: String(it.selected_design || ''),
-          })),
-          subtotal: Number(row.subtotal ?? 0),
-          discount: Number(row.discount ?? 0),
-          couponCode: row.coupon_code || null,
-          shippingZoneName: row.shipping_zone_name || undefined,
-          shippingMethodName: row.shipping_method_name || undefined,
-          shippingFee: Number(row.shipping_fee ?? 0),
-          codFee: Number(row.cod_fee ?? 0),
-          taxableAmount: Number(row.taxable_amount ?? 0),
-          gstType: row.gst_type || 'IGST',
-          gstRate: Number(row.gst_rate ?? 12),
-          cgstAmount: Number(row.cgst_amount ?? 0),
-          sgstAmount: Number(row.sgst_amount ?? 0),
-          igstAmount: Number(row.igst_amount ?? 0),
-          gstAmount: Number(row.gst_amount ?? 0),
-          totalAmount: Number(row.total_amount ?? 0),
-          paymentMethod: row.payment_method,
-          paymentStatus: row.payment_status,
-          paymentReference: String(row.payment_reference || ''),
-          gatewayOrderId: row.gateway_order_id || null,
-          gatewayPaymentId: row.gateway_payment_id || null,
-          status: row.status,
-          trackingNumber: String(row.tracking_number || ''),
-          estimatedDelivery: String(row.estimated_delivery || ''),
-          refundAmount: Number(row.refund_amount ?? 0),
-          refundStatus: row.refund_status || 'None',
-          stockDeducted: row.stock_deducted ?? true,
-          couponCounted: row.coupon_counted ?? false,
-          notes: rawNotes.map((n: Record<string, unknown>) => ({
-            id: String(n.id),
-            orderId: String(n.order_id),
-            authorName: String(n.author_name || 'Admin'),
-            authorRole:
-              n.author_role === 'customer' || n.author_role === 'manager' ? n.author_role : 'admin',
-            note: String(n.note || ''),
-            isCustomerVisible: Boolean(n.is_customer_visible),
-            createdAt: String(n.created_at || new Date().toISOString()),
-          })),
-          timeline: Array.isArray(row.timeline) ? row.timeline : [],
-          emailConfirmationSent: Boolean(row.email_confirmation_sent),
-          createdAt: String(row.created_at || new Date().toISOString()),
-        });
-        hydrated = true;
-      }
+      db.orders = orders.map((row) => ({
+        id: String(row.id),
+        orderNumber: String(row.order_number),
+        customerName: String(row.customer_name),
+        customerEmail: String(row.customer_email || ''),
+        customerPhone: String(row.customer_phone),
+        shippingAddress: row.shipping_address,
+        billingAddress: row.billing_address || row.shipping_address,
+        items: Array.isArray(row.order_items)
+          ? row.order_items.map((it: Record<string, unknown>) => ({
+              id: String(it.id),
+              productId: String(it.product_id),
+              slug: String(it.slug || it.product_id),
+              name: String(it.name),
+              image: it.image ? String(it.image) : undefined,
+              unitPrice: Number(it.unit_price),
+              quantity: Number(it.quantity),
+              selectedSize: String(it.selected_size || ''),
+              selectedPaper: String(it.selected_paper || ''),
+              selectedDesign: String(it.selected_design || ''),
+            }))
+          : [],
+        subtotal: Number(row.subtotal),
+        discount: Number(row.discount || 0),
+        shippingFee: Number(row.shipping_fee || 0),
+        codFee: Number(row.cod_fee || 0),
+        gstAmount: Number(row.gst_amount || 0),
+        totalAmount: Number(row.total_amount),
+        paymentMethod: row.payment_method === 'Cash on Delivery' ? 'Cash on Delivery' : 'Razorpay',
+        paymentStatus: row.payment_status,
+        paymentReference: String(row.payment_reference || ''),
+        gatewayOrderId: row.gateway_order_id ? String(row.gateway_order_id) : null,
+        gatewayPaymentId: row.gateway_payment_id ? String(row.gateway_payment_id) : null,
+        status: row.status,
+        trackingNumber: String(row.tracking_number || ''),
+        estimatedDelivery: String(row.estimated_delivery || ''),
+        refundAmount: Number(row.refund_amount || 0),
+        refundStatus: row.refund_status || 'None',
+        stockDeducted: Boolean(row.stock_deducted ?? true),
+        timeline: Array.isArray(row.timeline) ? row.timeline : [],
+        createdAt: String(row.created_at || new Date().toISOString()),
+      }));
+      const maxSeq = db.orders.reduce((max, o) => {
+        const parts = o.orderNumber.split('-');
+        const num = Number(parts[parts.length - 1]);
+        return Number.isFinite(num) && num > max ? num : max;
+      }, db.orderSequence);
+      db.orderSequence = maxSeq;
+      hydrated = true;
     }
 
     if (transactions && transactions.length > 0) {
-      const existingTxIds = new Set(db.paymentTransactions.map((t) => t.id));
-      for (const tx of transactions) {
-        if (existingTxIds.has(String(tx.id))) continue;
-        db.paymentTransactions.push({
-          id: String(tx.id),
-          orderId: tx.order_id ? String(tx.order_id) : null,
-          orderNumber: tx.order_number ? String(tx.order_number) : null,
-          gatewayOrderId: String(tx.gateway_order_id || ''),
-          gatewayPaymentId: tx.gateway_payment_id ? String(tx.gateway_payment_id) : null,
-          gatewaySignature: tx.gateway_signature ? String(tx.gateway_signature) : null,
-          amount: Number(tx.amount ?? 0),
-          currency: String(tx.currency || 'INR'),
-          status: tx.status,
-          method: String(tx.method || 'Online'),
-          refundId: tx.refund_id ? String(tx.refund_id) : null,
-          refundAmount: Number(tx.refund_amount ?? 0),
-          errorReason: tx.error_reason ? String(tx.error_reason) : null,
-          createdAt: String(tx.created_at || new Date().toISOString()),
-          updatedAt: String(tx.updated_at || new Date().toISOString()),
-        });
-      }
+      db.paymentTransactions = transactions.map((t) => ({
+        id: String(t.id),
+        orderId: t.order_id ? String(t.order_id) : null,
+        orderNumber: t.order_number ? String(t.order_number) : null,
+        gatewayOrderId: String(t.gateway_order_id),
+        gatewayPaymentId: t.gateway_payment_id ? String(t.gateway_payment_id) : null,
+        gatewaySignature: t.gateway_signature ? String(t.gateway_signature) : null,
+        amount: Number(t.amount),
+        currency: String(t.currency || 'INR'),
+        status: t.status,
+        method: String(t.method || 'Razorpay'),
+        refundId: t.refund_id ? String(t.refund_id) : null,
+        refundAmount: Number(t.refund_amount || 0),
+        errorReason: t.error_reason ? String(t.error_reason) : null,
+        createdAt: String(t.created_at || new Date().toISOString()),
+        updatedAt: String(t.updated_at || t.created_at || new Date().toISOString()),
+      }));
       hydrated = true;
     }
 
-    if (reviews && reviews.length > 0) {
-      db.reviews = reviews.map((r) => ({
-        id: String(r.id),
-        productId: String(r.product_id),
-        productName: String(r.product_name),
-        userId: r.user_id ? String(r.user_id) : null,
-        userName: String(r.user_name),
-        userCity: r.user_city ? String(r.user_city) : undefined,
-        rating: Number(r.rating ?? 5),
-        title: String(r.title),
-        comment: String(r.comment),
-        verifiedPurchase: Boolean(r.verified_purchase),
-        status: r.status === 'pending' || r.status === 'hidden' ? r.status : 'approved',
-        createdAt: String(r.created_at || new Date().toISOString()),
+    if (webhooks && webhooks.length > 0) {
+      db.webhookEvents = webhooks.map((w) => ({
+        id: String(w.event_id),
+        event: String(w.event_type),
+        entityId: '',
+        processedAt: String(w.processed_at || new Date().toISOString()),
       }));
       hydrated = true;
-    } else {
-      for (const rev of db.reviews) void syncReviewToSupabase(rev);
     }
 
     return hydrated;
   } catch (err) {
-    console.error('[Supabase] Startup hydration failed:', err instanceof Error ? err.message : err);
+    console.error('[Supabase Hydrate] Failed:', err instanceof Error ? err.message : err);
     return false;
   }
 }
