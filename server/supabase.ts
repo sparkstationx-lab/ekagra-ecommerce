@@ -3,23 +3,83 @@ import type { Order, PaymentTransaction, Product } from '../src/types.ts';
 import type { StoreDatabase } from './store.ts';
 import { INITIAL_PRODUCTS } from './seed.ts';
 
+let lastSupabaseEnvWarning = '';
+
+function logSupabaseConfigWarningOnce(message: string): void {
+  if (lastSupabaseEnvWarning === message) return;
+  lastSupabaseEnvWarning = message;
+  console.warn(`[Supabase Config] ${message}`);
+}
+
+function normalizeSupabaseUrl(raw: string): { url: string; rawPresent: boolean; error?: string } {
+  const cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!cleaned) return { url: '', rawPresent: false };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return {
+      url: '',
+      rawPresent: true,
+      error: 'SUPABASE_URL is not a valid URL. Use https://<project-ref>.supabase.co from Supabase Project Settings → Data API.',
+    };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      url: '',
+      rawPresent: true,
+      error: 'SUPABASE_URL must start with https:// (do not use a postgresql:// connection string).',
+    };
+  }
+
+  if (parsed.hostname === 'supabase.com' || parsed.hostname === 'app.supabase.com') {
+    return {
+      url: '',
+      rawPresent: true,
+      error: 'SUPABASE_URL points to the Supabase Dashboard instead of your Project API URL (https://<project-ref>.supabase.co).',
+    };
+  }
+
+  // Strip accidental trailing paths such as /rest/v1, /auth/v1, /storage/v1, or trailing slashes
+  const normalized = parsed.origin;
+  if (parsed.pathname && parsed.pathname !== '/' && parsed.pathname !== '') {
+    logSupabaseConfigWarningOnce(
+      `Normalized SUPABASE_URL path "${parsed.pathname}" to "${normalized}".`,
+    );
+  }
+  return { url: normalized, rawPresent: true };
+}
+
 function getSupabaseEnv() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  return { url, serviceRoleKey };
+  const rawUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  const normalized = normalizeSupabaseUrl(rawUrl);
+  if (normalized.error) {
+    logSupabaseConfigWarningOnce(normalized.error);
+  }
+  return {
+    url: normalized.url,
+    serviceRoleKey,
+    urlError: normalized.error,
+  };
 }
 
 export function isSupabaseServerConfigured(): boolean {
-  const { url, serviceRoleKey } = getSupabaseEnv();
-  return Boolean(url && serviceRoleKey);
+  const { url, serviceRoleKey, urlError } = getSupabaseEnv();
+  return Boolean(serviceRoleKey && (url || urlError));
 }
 
 let cachedClient: SupabaseClient | null = null;
 let cachedKey = '';
 
 export function getSupabaseAdmin(): SupabaseClient | null {
-  const { url, serviceRoleKey } = getSupabaseEnv();
-  if (!url || !serviceRoleKey) return null;
+  const { url, serviceRoleKey, urlError } = getSupabaseEnv();
+  if (!url || !serviceRoleKey || urlError) return null;
   const sig = `${url}|${serviceRoleKey.slice(0, 12)}`;
   if (!cachedClient || cachedKey !== sig) {
     cachedClient = createClient(url, serviceRoleKey, {
@@ -41,6 +101,8 @@ export async function adjustProductStockInSupabase(params: {
   note?: string;
   actorEmail?: string;
 }): Promise<{ ok: boolean; newStock?: number; error?: string }> {
+  const { urlError } = getSupabaseEnv();
+  if (urlError) return { ok: false, error: urlError };
   const supa = getSupabaseAdmin();
   if (!supa) return { ok: true };
 
@@ -111,6 +173,8 @@ export async function syncProductToSupabase(product: Product): Promise<boolean> 
 }
 
 export async function syncOrderToSupabase(order: Order): Promise<{ ok: boolean; error?: string }> {
+  const { urlError } = getSupabaseEnv();
+  if (urlError) return { ok: false, error: urlError };
   const supa = getSupabaseAdmin();
   if (!supa) return { ok: false, error: 'Supabase service credentials not configured.' };
   try {
@@ -302,15 +366,21 @@ export async function hydrateStoreFromSupabase(db: StoreDatabase): Promise<boole
 
   try {
     let hydrated = false;
-    const [{ data: products }, { data: orders }, { data: transactions }, { data: webhooks }] =
-      await Promise.all([
-        supa.from('products').select('*'),
-        supa.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }).limit(500),
-        supa.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(500),
-        supa.from('webhook_events').select('event_id, event_type, processed_at').order('processed_at', { ascending: false }).limit(500),
-      ]);
+    const [
+      { data: products, error: productsError },
+      { data: orders, error: ordersError },
+      { data: transactions, error: transactionsError },
+      { data: webhooks, error: webhooksError },
+    ] = await Promise.all([
+      supa.from('products').select('*'),
+      supa.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }).limit(500),
+      supa.from('payment_transactions').select('*').order('created_at', { ascending: false }).limit(500),
+      supa.from('webhook_events').select('event_id, event_type, processed_at').order('processed_at', { ascending: false }).limit(500),
+    ]);
 
-    if (products && products.length > 0) {
+    if (productsError) {
+      console.error('[Supabase Hydrate] Products query failed:', productsError.message);
+    } else if (products && products.length > 0) {
       db.products = products.map((p) => {
         const seed = INITIAL_PRODUCTS.find((s) => s.id === String(p.id));
         const rawImages = Array.isArray(p.images) ? p.images.map(String) : [];
@@ -344,7 +414,18 @@ export async function hydrateStoreFromSupabase(db: StoreDatabase): Promise<boole
       });
       hydrated = true;
     } else {
+      // Only seed when the query succeeded and returned zero rows
       for (const p of db.products) void syncProductToSupabase(p);
+    }
+
+    if (ordersError) {
+      console.error('[Supabase Hydrate] Orders query failed:', ordersError.message);
+    }
+    if (transactionsError) {
+      console.error('[Supabase Hydrate] Transactions query failed:', transactionsError.message);
+    }
+    if (webhooksError) {
+      console.error('[Supabase Hydrate] Webhook events query failed:', webhooksError.message);
     }
 
     if (orders && orders.length > 0) {
