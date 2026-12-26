@@ -13,6 +13,7 @@ import {
   INITIAL_PRODUCTS,
   STANDARD_SHIPPING_FEE,
 } from './seed.ts';
+import { isVercelRuntime } from './runtime.ts';
 
 export interface WebhookEventRecord {
   id: string;
@@ -79,29 +80,34 @@ function hydrateStoreShape(parsed: Partial<StoreDatabase>): { db: StoreDatabase;
 
 export function getDb(): StoreDatabase {
   if (dbCache) return dbCache;
-  try {
-    if (fs.existsSync(DB_PATH)) {
-      const raw = fs.readFileSync(DB_PATH, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<StoreDatabase>;
-      if (parsed && typeof parsed === 'object') {
-        const { db, mutated } = hydrateStoreShape(parsed);
-        dbCache = db;
-        if (mutated) {
-          persistDb(db);
+  if (!isVercelRuntime()) {
+    try {
+      if (fs.existsSync(DB_PATH)) {
+        const raw = fs.readFileSync(DB_PATH, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<StoreDatabase>;
+        if (parsed && typeof parsed === 'object') {
+          const { db, mutated } = hydrateStoreShape(parsed);
+          dbCache = db;
+          if (mutated) {
+            persistDb(db);
+          }
+          return dbCache;
         }
-        return dbCache;
       }
+    } catch (err) {
+      console.error('[Store] Failed to load persisted DB, initializing fresh seed:', err);
     }
-  } catch (err) {
-    console.error('[Store] Failed to load persisted DB, initializing fresh seed:', err);
   }
   dbCache = createInitialDb();
-  persistDb(dbCache);
+  if (!isVercelRuntime()) {
+    persistDb(dbCache);
+  }
   return dbCache;
 }
 
 export function persistDb(db: StoreDatabase): void {
   dbCache = db;
+  if (isVercelRuntime()) return;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });

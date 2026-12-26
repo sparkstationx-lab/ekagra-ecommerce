@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
+import { isVercelRuntime } from './runtime.ts';
 
+export const STATIC_CHANT_PUBLIC_URL = '/assets/audio/harivansh-chant-v4.wav';
+const PUBLIC_CHANT_PATH = path.resolve(process.cwd(), 'public', 'assets', 'audio', 'harivansh-chant-v4.wav');
 const CACHE_DIR = path.resolve(process.cwd(), '.data');
 const CHANT_CACHE_PATH = path.join(CACHE_DIR, 'harivansh-chant-v4.wav');
 
@@ -30,21 +33,33 @@ const ttsAi = process.env.GEMINI_API_KEY
 let cachedWav: Buffer | null = null;
 let pendingPromise: Promise<Buffer> | null = null;
 
-function readDiskCache(): Buffer | null {
+export function hasStaticChantAsset(): boolean {
   try {
-    if (fs.existsSync(CHANT_CACHE_PATH)) {
-      const buf = fs.readFileSync(CHANT_CACHE_PATH);
-      if (buf.length > 44 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
-        return buf;
-      }
-    }
+    return fs.existsSync(PUBLIC_CHANT_PATH);
   } catch {
-    // ignore cache read failures
+    return false;
+  }
+}
+
+function readDiskCache(): Buffer | null {
+  const candidates = [PUBLIC_CHANT_PATH, CHANT_CACHE_PATH];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const buf = fs.readFileSync(filePath);
+        if (buf.length > 44 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
+          return buf;
+        }
+      }
+    } catch {
+      // ignore cache read failures
+    }
   }
   return null;
 }
 
 function writeDiskCache(buf: Buffer): void {
+  if (isVercelRuntime()) return;
   try {
     if (!fs.existsSync(CACHE_DIR)) {
       fs.mkdirSync(CACHE_DIR, { recursive: true });

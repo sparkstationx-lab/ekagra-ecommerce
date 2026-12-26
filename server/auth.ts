@@ -1,10 +1,25 @@
 import crypto from 'node:crypto';
 import type { UserRole } from '../src/types.ts';
+import { getAdminSessionSecretError, isVercelRuntime } from './runtime.ts';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+let ephemeralDevSecret: string | null = null;
+
+function resolveSessionSecret(): string {
+  const configured = (process.env.SESSION_SECRET || '').trim();
+  if (configured.length >= 16) {
+    return configured;
+  }
+  if (isVercelRuntime()) {
+    throw new Error(
+      getAdminSessionSecretError() ||
+        'SESSION_SECRET must be set to at least 16 characters on Vercel.',
+    );
+  }
+  if (!ephemeralDevSecret) {
+    ephemeralDevSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralDevSecret;
+}
 
 export interface TokenPayload {
   sub: string;
@@ -44,7 +59,7 @@ export function signToken(payload: Omit<TokenPayload, 'exp'>, ttlSeconds = 60 * 
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', resolveSessionSecret())
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
@@ -57,8 +72,15 @@ export function verifyToken(token: string): TokenPayload | null {
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
 
+  let secret: string;
+  try {
+    secret = resolveSessionSecret();
+  } catch {
+    return null;
+  }
+
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
 

@@ -8,6 +8,12 @@ import {
   verifyPassword,
   verifyToken,
 } from './auth.ts';
+import { restoreStockForOrderOnce } from './orderOps.ts';
+import {
+  getAdminPasscodeError,
+  getAdminSessionSecretError,
+  isVercelRuntime,
+} from './runtime.ts';
 import {
   getDb,
   logInventoryChange,
@@ -19,6 +25,11 @@ import {
 } from './razorpay.ts';
 import {
   adjustProductStockInSupabase,
+  fetchOrdersFromSupabase,
+  fetchProductByKeyFromSupabase,
+  fetchProductsFromSupabase,
+  findOrderInSupabase,
+  findTransactionInSupabase,
   isSupabaseServerConfigured,
   syncOrderToSupabase,
   syncProductToSupabase,
@@ -57,7 +68,16 @@ function getAdminEnvPasscode(): string {
   return (process.env.ADMIN_PASSCODE || '').trim();
 }
 
+function getVercelAdminConfigError(): string | null {
+  return getAdminSessionSecretError() || getAdminPasscodeError();
+}
+
 function requireAdmin(req: AdminAuthedRequest, res: Response, next: NextFunction): void {
+  const sessionErr = getAdminSessionSecretError();
+  if (sessionErr) {
+    res.status(503).json({ error: sessionErr });
+    return;
+  }
   const token = extractBearerToken(req.headers.authorization);
   if (!token) {
     res.status(401).json({ error: 'Admin authentication required.' });
@@ -78,21 +98,29 @@ function requireAdmin(req: AdminAuthedRequest, res: Response, next: NextFunction
 
 export function registerAdminRoutes(app: Express): void {
   // -------------------------------------------------------------------------
-  // ADMIN AUTHENTICATION (env passcode or one-time claimed password)
+  // ADMIN AUTHENTICATION (env passcode on Vercel; local claim in dev only)
   // -------------------------------------------------------------------------
 
   app.get('/api/admin/auth/status', (_req, res) => {
-    const db = getDb();
     const configuredViaEnv = Boolean(getAdminEnvPasscode());
-    const claimed = Boolean(db.adminCredentialHash);
+    const claimed = isVercelRuntime() ? false : Boolean(getDb().adminCredentialHash);
+    const configError = getVercelAdminConfigError();
     res.json({
       configuredViaEnv,
       claimed,
-      needsFirstRunSetup: !configuredViaEnv && !claimed,
+      needsFirstRunSetup: !isVercelRuntime() && !configuredViaEnv && !claimed,
+      ...(configError ? { configError } : {}),
     });
   });
 
   app.post('/api/admin/auth/claim', (req, res) => {
+    if (isVercelRuntime()) {
+      res.status(409).json({
+        error:
+          'First-run password setup is disabled in serverless production. Set ADMIN_PASSCODE and SESSION_SECRET in Vercel Project Settings → Environment Variables.',
+      });
+      return;
+    }
     const db = getDb();
     if (getAdminEnvPasscode()) {
       res.status(409).json({
@@ -126,7 +154,12 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   app.post('/api/admin/auth/login', (req, res) => {
-    const db = getDb();
+    const configError = getVercelAdminConfigError();
+    if (configError) {
+      res.status(503).json({ error: configError });
+      return;
+    }
+
     const { password } = req.body || {};
     if (typeof password !== 'string' || !password.trim()) {
       res.status(400).json({ error: 'Please enter the admin password.' });
@@ -138,11 +171,18 @@ export function registerAdminRoutes(app: Express): void {
     let authorized = false;
     if (envPasscode) {
       authorized = safeEqualStrings(candidate, envPasscode);
-    } else if (db.adminCredentialHash) {
+    } else if (!isVercelRuntime()) {
+      const db = getDb();
+      if (!db.adminCredentialHash) {
+        res.status(409).json({
+          error: 'Admin password has not been set up yet.',
+        });
+        return;
+      }
       authorized = verifyPassword(candidate, db.adminCredentialHash);
     } else {
-      res.status(409).json({
-        error: 'Admin password has not been set up yet.',
+      res.status(503).json({
+        error: 'ADMIN_PASSCODE is not configured on this Vercel deployment.',
       });
       return;
     }
@@ -152,29 +192,55 @@ export function registerAdminRoutes(app: Express): void {
       return;
     }
 
-    const token = signToken({
-      sub: 'admin-owner',
-      email: 'admin@ekagra.shop',
-      role: 'admin',
-    });
-    res.json({
-      token,
-      user: { email: 'admin@ekagra.shop', role: 'admin' },
-    });
+    try {
+      const token = signToken({
+        sub: 'admin-owner',
+        email: 'admin@ekagra.shop',
+        role: 'admin',
+      });
+      res.json({
+        token,
+        user: { email: 'admin@ekagra.shop', role: 'admin' },
+      });
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Unable to create admin session.',
+      });
+    }
   });
 
   // -------------------------------------------------------------------------
-  // ORDERS MANAGEMENT
+  // ORDERS MANAGEMENT (Direct Supabase reads + awaited writes)
   // -------------------------------------------------------------------------
 
-  app.get('/api/admin/orders', requireAdmin, (_req, res) => {
-    const db = getDb();
-    const orders = [...db.orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  app.get('/api/admin/orders', requireAdmin, async (_req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    let orders;
+
+    if (useSupabase) {
+      const fetched = await fetchOrdersFromSupabase(500);
+      if (!fetched.ok) {
+        res.status(502).json({ error: fetched.error || 'Failed to load orders from database.' });
+        return;
+      }
+      orders = fetched.orders;
+    } else {
+      if (isVercelRuntime()) {
+        res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+        return;
+      }
+      orders = [...getDb().orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
 
     const summary = {
       total: orders.length,
       paidOnline: orders.filter((o) => o.paymentMethod === 'Razorpay' && o.paymentStatus === 'Paid').length,
-      pendingCod: orders.filter((o) => o.paymentMethod === 'Cash on Delivery' && o.paymentStatus === 'Pending COD' && o.status !== 'Cancelled').length,
+      pendingCod: orders.filter(
+        (o) =>
+          o.paymentMethod === 'Cash on Delivery' &&
+          o.paymentStatus === 'Pending COD' &&
+          o.status !== 'Cancelled',
+      ).length,
       confirmed: orders.filter((o) => o.status === 'Confirmed').length,
       shipped: orders.filter((o) => o.status === 'Shipped').length,
       delivered: orders.filter((o) => o.status === 'Delivered').length,
@@ -188,10 +254,24 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   app.patch('/api/admin/orders/:id/status', requireAdmin, async (req: AdminAuthedRequest, res) => {
-    const db = getDb();
-    const order = db.orders.find(
-      (o) => o.id === req.params.id || o.orderNumber.toUpperCase() === req.params.id.toUpperCase(),
-    );
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+
+    const lookupId = req.params.id;
+    const order = useSupabase
+      ? (
+          await findOrderInSupabase({
+            internalOrderId: lookupId,
+            orderNumber: lookupId,
+          })
+        ).order
+      : getDb().orders.find(
+          (o) => o.id === lookupId || o.orderNumber.toUpperCase() === lookupId.toUpperCase(),
+        ) || null;
+
     if (!order) {
       res.status(404).json({ error: 'Order not found.' });
       return;
@@ -210,39 +290,22 @@ export function registerAdminRoutes(app: Express): void {
         order.status = status;
         updates.push(`Status changed to ${status}`);
 
-        // Restore stock once if order is cancelled and stock had been deducted
+        // Restore stock atomically at most once if order is cancelled
         if (status === 'Cancelled' && order.stockDeducted) {
-          for (const item of order.items) {
-            const product = db.products.find((p) => p.id === item.productId);
-            if (!product) continue;
-            const prevStock = product.stock;
-            if (isSupabaseServerConfigured()) {
-              const rpc = await adjustProductStockInSupabase({
-                productId: product.id,
-                delta: item.quantity,
-                reason: 'order_cancelled',
-                referenceId: order.orderNumber,
-                note: `Order ${order.orderNumber} cancelled by admin`,
-                actorEmail: req.adminUser?.email || 'admin',
-              });
-              product.stock = rpc.ok && typeof rpc.newStock === 'number' ? rpc.newStock : prevStock + item.quantity;
-            } else {
-              product.stock = prevStock + item.quantity;
-            }
-            logInventoryChange(db, {
-              product,
-              changeQty: item.quantity,
-              previousStock: prevStock,
-              newStock: product.stock,
-              reason: 'order_cancelled',
-              referenceId: order.orderNumber,
-              note: `Order ${order.orderNumber} cancelled by admin`,
-              actorEmail: req.adminUser?.email || 'admin',
-            });
-            void syncProductToSupabase(product);
+          const products = useSupabase
+            ? (await fetchProductsFromSupabase(true)).products
+            : getDb().products;
+          const restored = await restoreStockForOrderOnce({
+            order,
+            products,
+            reason: 'order_cancelled',
+            note: `Order ${order.orderNumber} cancelled by admin`,
+            actorEmail: req.adminUser?.email || 'admin',
+            claimOrderInDb: useSupabase,
+          });
+          if (!restored.alreadyRestored) {
+            updates.push('Stock restored');
           }
-          order.stockDeducted = false;
-          updates.push('Stock restored');
         }
       }
     }
@@ -277,22 +340,38 @@ export function registerAdminRoutes(app: Express): void {
       });
     }
 
-    persistDb(db);
-    if (isSupabaseServerConfigured()) {
+    if (useSupabase) {
       const synced = await syncOrderToSupabase(order);
       if (!synced.ok) {
-        console.error('[Admin] Failed to sync updated order to Supabase:', synced.error);
+        res.status(502).json({ error: synced.error || 'Failed to save order update to database.' });
+        return;
       }
+    } else {
+      persistDb(getDb());
     }
 
     res.json({ order });
   });
 
   app.post('/api/admin/orders/:id/refund', requireAdmin, async (req: AdminAuthedRequest, res) => {
-    const db = getDb();
-    const order = db.orders.find(
-      (o) => o.id === req.params.id || o.orderNumber.toUpperCase() === req.params.id.toUpperCase(),
-    );
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+
+    const lookupId = req.params.id;
+    const order = useSupabase
+      ? (
+          await findOrderInSupabase({
+            internalOrderId: lookupId,
+            orderNumber: lookupId,
+          })
+        ).order
+      : getDb().orders.find(
+          (o) => o.id === lookupId || o.orderNumber.toUpperCase() === lookupId.toUpperCase(),
+        ) || null;
+
     if (!order) {
       res.status(404).json({ error: 'Order not found.' });
       return;
@@ -347,63 +426,55 @@ export function registerAdminRoutes(app: Express): void {
       });
 
       if (isFullRefund && restock && order.stockDeducted) {
-        for (const item of order.items) {
-          const product = db.products.find((p) => p.id === item.productId);
-          if (!product) continue;
-          const prevStock = product.stock;
-          if (isSupabaseServerConfigured()) {
-            const rpc = await adjustProductStockInSupabase({
-              productId: product.id,
-              delta: item.quantity,
-              reason: 'order_refunded',
-              referenceId: order.orderNumber,
-              note: `Full refund ${refund.refundId}`,
-              actorEmail: req.adminUser?.email || 'admin',
-            });
-            product.stock = rpc.ok && typeof rpc.newStock === 'number' ? rpc.newStock : prevStock + item.quantity;
-          } else {
-            product.stock = prevStock + item.quantity;
-          }
-          logInventoryChange(db, {
-            product,
-            changeQty: item.quantity,
-            previousStock: prevStock,
-            newStock: product.stock,
-            reason: 'order_refunded',
-            referenceId: order.orderNumber,
-            note: `Full refund ${refund.refundId}`,
-            actorEmail: req.adminUser?.email || 'admin',
-          });
-          void syncProductToSupabase(product);
-        }
-        order.stockDeducted = false;
+        const products = useSupabase
+          ? (await fetchProductsFromSupabase(true)).products
+          : getDb().products;
+        await restoreStockForOrderOnce({
+          order,
+          products,
+          reason: 'order_refunded',
+          note: `Full refund ${refund.refundId}`,
+          actorEmail: req.adminUser?.email || 'admin',
+          claimOrderInDb: useSupabase,
+        });
       }
 
-      const tx = db.paymentTransactions.find(
-        (t) => t.gatewayPaymentId === order.gatewayPaymentId || t.orderId === order.id,
-      );
+      const tx = useSupabase
+        ? await findTransactionInSupabase({
+            gatewayPaymentId: order.gatewayPaymentId,
+            orderId: order.id,
+          })
+        : getDb().paymentTransactions.find(
+            (t) => t.gatewayPaymentId === order.gatewayPaymentId || t.orderId === order.id,
+          ) || null;
+
       if (tx) {
         tx.refundId = refund.refundId;
         tx.refundAmount = nextRefundTotal;
         tx.status = isFullRefund ? 'refunded' : 'partially_refunded';
         tx.updatedAt = new Date().toISOString();
-        void syncTransactionToSupabase(tx);
+        if (useSupabase) {
+          await syncTransactionToSupabase(tx);
+        }
       }
 
-      void syncRefundToSupabase({
-        orderId: order.id,
-        paymentTransactionId: tx?.id || null,
-        gatewayRefundId: refund.refundId,
-        gatewayPaymentId: order.gatewayPaymentId,
-        amount: refund.amount,
-        status: refund.status === 'failed' ? 'failed' : 'processed',
-        reason,
-        initiatedByEmail: req.adminUser?.email || 'admin',
-      });
-
-      persistDb(db);
-      if (isSupabaseServerConfigured()) {
-        await syncOrderToSupabase(order);
+      if (useSupabase) {
+        await syncRefundToSupabase({
+          orderId: order.id,
+          paymentTransactionId: tx?.id || null,
+          gatewayRefundId: refund.refundId,
+          gatewayPaymentId: order.gatewayPaymentId,
+          amount: refund.amount,
+          status: refund.status === 'failed' ? 'failed' : 'processed',
+          reason,
+          initiatedByEmail: req.adminUser?.email || 'admin',
+        });
+        const synced = await syncOrderToSupabase(order);
+        if (!synced.ok) {
+          console.error('[Admin Refund] Failed to sync updated order:', synced.error);
+        }
+      } else {
+        persistDb(getDb());
       }
 
       res.json({ order, refund });
@@ -417,17 +488,38 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   // -------------------------------------------------------------------------
-  // SIMPLE PRODUCTS & STOCK MANAGEMENT
+  // SIMPLE PRODUCTS & STOCK MANAGEMENT (Direct Supabase reads + awaited RPC)
   // -------------------------------------------------------------------------
 
-  app.get('/api/admin/products', requireAdmin, (_req, res) => {
-    const db = getDb();
-    res.json({ products: db.products });
+  app.get('/api/admin/products', requireAdmin, async (_req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (useSupabase) {
+      const fetched = await fetchProductsFromSupabase(true);
+      if (!fetched.ok) {
+        res.status(502).json({ error: fetched.error || 'Failed to load products from database.' });
+        return;
+      }
+      res.json({ products: fetched.products });
+      return;
+    }
+    if (isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    res.json({ products: getDb().products });
   });
 
   app.patch('/api/admin/products/:id', requireAdmin, async (req: AdminAuthedRequest, res) => {
-    const db = getDb();
-    const product = db.products.find((p) => p.id === req.params.id || p.slug === req.params.id);
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+
+    const product = useSupabase
+      ? (await fetchProductByKeyFromSupabase(req.params.id, true)).product
+      : getDb().products.find((p) => p.id === req.params.id || p.slug === req.params.id) || null;
+
     if (!product) {
       res.status(404).json({ error: 'Product not found.' });
       return;
@@ -462,7 +554,7 @@ export function registerAdminRoutes(app: Express): void {
       const delta = nextStock - product.stock;
       if (delta !== 0) {
         const prevStock = product.stock;
-        if (isSupabaseServerConfigured()) {
+        if (useSupabase) {
           const rpc = await adjustProductStockInSupabase({
             productId: product.id,
             delta,
@@ -478,16 +570,16 @@ export function registerAdminRoutes(app: Express): void {
           product.stock = typeof rpc.newStock === 'number' ? rpc.newStock : nextStock;
         } else {
           product.stock = nextStock;
+          logInventoryChange(getDb(), {
+            product,
+            changeQty: product.stock - prevStock,
+            previousStock: prevStock,
+            newStock: product.stock,
+            reason: delta > 0 ? 'restock' : 'manual_adjustment',
+            note: 'Updated from admin panel',
+            actorEmail: req.adminUser?.email || 'admin',
+          });
         }
-        logInventoryChange(db, {
-          product,
-          changeQty: product.stock - prevStock,
-          previousStock: prevStock,
-          newStock: product.stock,
-          reason: delta > 0 ? 'restock' : 'manual_adjustment',
-          note: 'Updated from admin panel',
-          actorEmail: req.adminUser?.email || 'admin',
-        });
       }
     }
 
@@ -499,9 +591,14 @@ export function registerAdminRoutes(app: Express): void {
       product.status = status;
     }
 
-    persistDb(db);
-    if (isSupabaseServerConfigured()) {
-      await syncProductToSupabase(product);
+    if (useSupabase) {
+      const ok = await syncProductToSupabase(product);
+      if (!ok) {
+        res.status(502).json({ error: 'Failed to save product updates to Supabase.' });
+        return;
+      }
+    } else {
+      persistDb(getDb());
     }
 
     res.json({ product });

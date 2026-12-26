@@ -2,11 +2,23 @@
   "version": 2,
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/**/*.ts": {
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "https://ais-pre-7nqbe22xjpvoh5sy6xatmb-464268239217.asia-east1.run.app/api/$1"
+      "source": "/api/webhooks/razorpay",
+      "destination": "/api/webhooks/razorpay"
     },
-    { "source": "/((?!assets|uploads|api).*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!assets|uploads|api).*)",
+      "destination": "/index.html"
+    }
   ]
 }
