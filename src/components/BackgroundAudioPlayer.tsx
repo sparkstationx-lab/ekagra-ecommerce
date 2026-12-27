@@ -7,27 +7,66 @@ const DEFAULT_VOLUME = 0.7;
 export function BackgroundAudioPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const userPausedRef = useRef(false);
+  const userMutedRef = useRef(false);
+  const autoMutedRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [awaitingGesture, setAwaitingGesture] = useState(false);
+  const [autoMuted, setAutoMuted] = useState(false);
 
-  const attemptPlay = useCallback(async (fromUserGesture = false): Promise<boolean> => {
+  const attemptAutoplayOnLoad = useCallback(async (): Promise<void> => {
     const audio = audioRef.current;
-    if (!audio) return false;
-    if (userPausedRef.current && !fromUserGesture) return false;
+    if (!audio || userPausedRef.current) return;
 
+    audio.loop = true;
+
+    // 1. First attempt immediate unmuted autoplay at 70% volume
+    if (!userMutedRef.current) {
+      audio.volume = DEFAULT_VOLUME;
+      audio.muted = false;
+      try {
+        await audio.play();
+        autoMutedRef.current = false;
+        setAutoMuted(false);
+        setIsMuted(false);
+        setIsPlaying(true);
+        return;
+      } catch {
+        // Browser blocked unmuted autoplay without a trusted gesture
+      }
+    }
+
+    // 2. Fallback: start playback immediately muted (permitted by modern browsers on load)
+    audio.muted = true;
     audio.volume = DEFAULT_VOLUME;
-    audio.muted = fromUserGesture ? audio.muted : false;
-
     try {
       await audio.play();
+      const shouldShowAutoMuted = !userMutedRef.current;
+      autoMutedRef.current = shouldShowAutoMuted;
+      setAutoMuted(shouldShowAutoMuted);
+      setIsMuted(true);
       setIsPlaying(true);
-      setAwaitingGesture(false);
-      return true;
     } catch {
       setIsPlaying(false);
-      setAwaitingGesture(true);
-      return false;
+    }
+  }, []);
+
+  const unmuteFromGesture = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || userPausedRef.current || userMutedRef.current) return;
+
+    audio.volume = DEFAULT_VOLUME;
+    audio.muted = false;
+    autoMutedRef.current = false;
+    setAutoMuted(false);
+    setIsMuted(false);
+
+    if (audio.paused) {
+      try {
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+      }
     }
   }, []);
 
@@ -35,14 +74,8 @@ export function BackgroundAudioPlayer() {
     const audio = audioRef.current;
     if (!audio) return;
 
-    audio.volume = DEFAULT_VOLUME;
-    audio.muted = false;
-    audio.loop = true;
-
     const handlePlay = () => {
-      audio.volume = DEFAULT_VOLUME;
       setIsPlaying(true);
-      setAwaitingGesture(false);
     };
     const handlePause = () => {
       setIsPlaying(false);
@@ -50,12 +83,24 @@ export function BackgroundAudioPlayer() {
     const handleVolumeChange = () => {
       setIsMuted(audio.muted || audio.volume === 0);
     };
+    const handleCanPlay = () => {
+      if (audio.paused && !userPausedRef.current) {
+        void attemptAutoplayOnLoad();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && audio.paused && !userPausedRef.current) {
+        void attemptAutoplayOnLoad();
+      }
+    };
 
     audio.addEventListener('play', handlePlay);
     audio.addEventListener('pause', handlePause);
     audio.addEventListener('volumechange', handleVolumeChange);
+    audio.addEventListener('canplaythrough', handleCanPlay, { once: true });
+    document.addEventListener('visibilitychange', handleVisibility);
 
-    void attemptPlay(false);
+    void attemptAutoplayOnLoad();
 
     const interactionEvents: (keyof WindowEventMap)[] = [
       'pointerdown',
@@ -71,7 +116,7 @@ export function BackgroundAudioPlayer() {
     };
 
     const handleFirstInteraction = (event: Event) => {
-      if (userPausedRef.current) {
+      if (userPausedRef.current || userMutedRef.current) {
         cleanupListeners();
         return;
       }
@@ -81,21 +126,17 @@ export function BackgroundAudioPlayer() {
       }
       const current = audioRef.current;
       if (!current) return;
-      if (!current.paused) {
+
+      if (!current.paused && !current.muted && !autoMutedRef.current) {
         cleanupListeners();
         return;
       }
-      current.volume = DEFAULT_VOLUME;
-      current
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          setAwaitingGesture(false);
+
+      void unmuteFromGesture().then(() => {
+        if (!current.paused && !current.muted) {
           cleanupListeners();
-        })
-        .catch(() => {
-          // Keep awaitingGesture true until an accepted gesture occurs
-        });
+        }
+      });
     };
 
     for (const evt of interactionEvents) {
@@ -107,12 +148,21 @@ export function BackgroundAudioPlayer() {
       audio.removeEventListener('play', handlePlay);
       audio.removeEventListener('pause', handlePause);
       audio.removeEventListener('volumechange', handleVolumeChange);
+      audio.removeEventListener('canplaythrough', handleCanPlay);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [attemptPlay]);
+  }, [attemptAutoplayOnLoad, unmuteFromGesture]);
 
   const handleTogglePlay = async () => {
     const audio = audioRef.current;
     if (!audio) return;
+
+    // If playing silently due to browser autoplay policy, clicking activates sound at 70%
+    if (!audio.paused && autoMutedRef.current) {
+      userMutedRef.current = false;
+      await unmuteFromGesture();
+      return;
+    }
 
     if (!audio.paused) {
       userPausedRef.current = true;
@@ -122,31 +172,50 @@ export function BackgroundAudioPlayer() {
     }
 
     userPausedRef.current = false;
-    await attemptPlay(true);
+    userMutedRef.current = false;
+    autoMutedRef.current = false;
+    setAutoMuted(false);
+    audio.muted = false;
+    audio.volume = DEFAULT_VOLUME;
+    try {
+      await audio.play();
+      setIsMuted(false);
+      setIsPlaying(true);
+    } catch {
+      setIsPlaying(false);
+    }
   };
 
   const handleToggleMute = async () => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const nextMuted = !isMuted;
-    audio.muted = nextMuted;
-    if (!nextMuted) {
-      audio.volume = DEFAULT_VOLUME;
-      // If playback hadn't started yet due to autoplay block, unmuting also starts playback
-      if (audio.paused) {
-        userPausedRef.current = false;
-        await attemptPlay(true);
-      }
+    const currentlyMuted = audio.muted || autoMutedRef.current;
+    if (currentlyMuted) {
+      userMutedRef.current = false;
+      userPausedRef.current = false;
+      await unmuteFromGesture();
+    } else {
+      userMutedRef.current = true;
+      autoMutedRef.current = false;
+      audio.muted = true;
+      setAutoMuted(false);
+      setIsMuted(true);
     }
-    setIsMuted(nextMuted);
   };
 
-  const showResumeHint = awaitingGesture && !isPlaying && !userPausedRef.current;
+  const needsSoundUnlock = (isPlaying && autoMuted) || (!isPlaying && !userPausedRef.current);
 
   return (
     <>
-      <audio ref={audioRef} src={AUDIO_SRC} preload="auto" loop playsInline />
+      <audio
+        ref={audioRef}
+        src={AUDIO_SRC}
+        autoPlay
+        preload="auto"
+        loop
+        playsInline
+      />
 
       <div
         data-audio-control="true"
@@ -156,12 +225,18 @@ export function BackgroundAudioPlayer() {
         <button
           type="button"
           onClick={() => void handleTogglePlay()}
-          aria-pressed={isPlaying}
-          aria-label={isPlaying ? 'Pause Radha Naam Jap audio' : 'Play Radha Naam Jap audio'}
-          title={isPlaying ? 'Pause audio' : 'Play audio'}
+          aria-pressed={isPlaying && !autoMuted}
+          aria-label={
+            needsSoundUnlock
+              ? 'Enable Radha Naam Jap sound at 70% volume'
+              : isPlaying
+                ? 'Pause Radha Naam Jap audio'
+                : 'Play Radha Naam Jap audio'
+          }
+          title={needsSoundUnlock ? 'Tap for sound (70%)' : isPlaying ? 'Pause audio' : 'Play audio'}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#6E1A11] hover:bg-[#4F110A] rounded transition-colors whitespace-nowrap shrink-0 min-h-[36px]"
         >
-          {isPlaying ? (
+          {isPlaying && !autoMuted ? (
             <>
               <Pause className="w-3.5 h-3.5" />
               <span>Pause</span>
@@ -169,7 +244,7 @@ export function BackgroundAudioPlayer() {
           ) : (
             <>
               <Play className="w-3.5 h-3.5" />
-              <span>{showResumeHint ? 'Tap to Play' : 'Play'}</span>
+              <span>{needsSoundUnlock ? 'Tap for Sound' : 'Play'}</span>
             </>
           )}
         </button>
