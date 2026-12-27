@@ -12,6 +12,7 @@ import { CheckoutView } from './components/CheckoutView';
 import { CartDrawer } from './components/CartDrawer';
 import { AdminPanel } from './components/AdminPanel';
 import { ThemeBackground } from './components/ThemeBackground';
+import { BackgroundAudioPlayer } from './components/BackgroundAudioPlayer';
 import type { ShowcaseEditionItem } from './components/ProductEditionGallery';
 
 const CART_STORAGE_KEY = 'ekagra_guest_cart_v1';
@@ -243,6 +244,8 @@ export function App() {
         onCheckout={() => navigate('checkout')}
         onBrowseCatalog={() => navigate('products')}
       />
+
+      <BackgroundAudioPlayer />
     </div>
   );
 }
