@@ -8,7 +8,22 @@ import {
   verifyPassword,
   verifyToken,
 } from './auth.ts';
-import { restoreStockForOrderOnce } from './orderOps.ts';
+import {
+  cancelShiprocketShipmentForOrder,
+  ensureShiprocketShipmentForOrder,
+  restoreStockForOrderOnce,
+} from './orderOps.ts';
+import {
+  assignShiprocketAwb,
+  checkCourierServiceability,
+  estimateOrderPackage,
+  generateShiprocketLabel,
+  getShiprocketConfig,
+  scheduleShiprocketPickup,
+  ShiprocketError,
+  trackShiprocketByAwb,
+  trackShiprocketByShipmentId,
+} from './shiprocket.ts';
 import {
   getAdminPasscodeError,
   getAdminSessionSecretError,
@@ -307,6 +322,16 @@ export function registerAdminRoutes(app: Express): void {
             updates.push('Stock restored');
           }
         }
+
+        // Cancel linked Shiprocket shipment non-fatally when cancelling order
+        if (status === 'Cancelled' && (order.shiprocketOrderId || order.awbCode)) {
+          const cancelled = await cancelShiprocketShipmentForOrder({ order });
+          if (cancelled.ok && !cancelled.skipped) {
+            updates.push('Shiprocket shipment cancelled');
+          } else if (!cancelled.ok && cancelled.error) {
+            updates.push(`Shiprocket cancel note: ${cancelled.error}`);
+          }
+        }
       }
     }
 
@@ -602,5 +627,315 @@ export function registerAdminRoutes(app: Express): void {
     }
 
     res.json({ product });
+  });
+
+  // -------------------------------------------------------------------------
+  // SHIPROCKET SHIPPING & FULFILLMENT (Protected Admin APIs)
+  // -------------------------------------------------------------------------
+
+  async function findAdminOrder(lookupId: string, useSupabase: boolean) {
+    return useSupabase
+      ? (
+          await findOrderInSupabase({
+            internalOrderId: lookupId,
+            orderNumber: lookupId,
+          })
+        ).order
+      : getDb().orders.find(
+          (o) => o.id === lookupId || o.orderNumber.toUpperCase() === lookupId.toUpperCase(),
+        ) || null;
+  }
+
+  async function persistAdminOrder(
+    order: NonNullable<Awaited<ReturnType<typeof findAdminOrder>>>,
+    useSupabase: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (useSupabase) {
+      return syncOrderToSupabase(order);
+    }
+    persistDb(getDb());
+    return { ok: true };
+  }
+
+  app.get('/api/admin/shiprocket/status', requireAdmin, (_req, res) => {
+    const cfg = getShiprocketConfig();
+    res.json({
+      configured: cfg.configured,
+      pickupLocation: cfg.pickupLocation,
+      pickupPincode: cfg.pickupPincode,
+      autoCreate: cfg.autoCreate,
+    });
+  });
+
+  app.get('/api/admin/orders/:id/shiprocket/couriers', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    try {
+      const cfg = getShiprocketConfig();
+      const pkg = estimateOrderPackage(order);
+      const serviceability = await checkCourierServiceability({
+        pickupPostcode: cfg.pickupPincode,
+        deliveryPostcode: order.shippingAddress.pinCode,
+        weightKg: pkg.weightKg,
+        cod: order.paymentMethod === 'Cash on Delivery',
+        declaredValue: order.totalAmount,
+      });
+      res.json({ package: pkg, ...serviceability });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to fetch Shiprocket courier rates.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:id/shiprocket/create', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const result = await ensureShiprocketShipmentForOrder({
+      order,
+      requireAutoCreateEnabled: false,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Could not create Shiprocket shipment.', order: result.order });
+      return;
+    }
+    res.json({
+      order: result.order,
+      duplicate: Boolean(result.duplicate),
+    });
+  });
+
+  app.post('/api/admin/orders/:id/shiprocket/assign-awb', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (!order.shiprocketShipmentId) {
+      res.status(400).json({ error: 'Create a Shiprocket shipment before assigning an AWB.' });
+      return;
+    }
+
+    try {
+      const courierId =
+        req.body?.courierId !== undefined && req.body?.courierId !== null && String(req.body.courierId).trim()
+          ? req.body.courierId
+          : undefined;
+      const assigned = await assignShiprocketAwb({
+        shipmentId: order.shiprocketShipmentId,
+        courierId,
+      });
+
+      order.awbCode = assigned.awbCode;
+      order.trackingNumber = assigned.awbCode;
+      order.courierCompanyId = assigned.courierCompanyId || order.courierCompanyId || null;
+      order.courierName = assigned.courierName || order.courierName || null;
+      order.trackingUrl = assigned.trackingUrl;
+      order.shipmentStatus = 'AWB ASSIGNED';
+      if (order.status === 'Confirmed') {
+        order.status = 'Shipped';
+      }
+      order.timeline.push({
+        status: order.status,
+        timestamp: new Date().toISOString(),
+        note: `AWB assigned (${assigned.awbCode})${assigned.courierName ? ` via ${assigned.courierName}` : ''}.`,
+      });
+
+      const saved = await persistAdminOrder(order, useSupabase);
+      if (!saved.ok) {
+        res.status(502).json({ error: saved.error || 'AWB assigned in Shiprocket, but failed to save to database.' });
+        return;
+      }
+      res.json({ order, assigned });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to assign AWB right now.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:id/shiprocket/label', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (!order.shiprocketShipmentId) {
+      res.status(400).json({ error: 'Create a Shiprocket shipment before generating a shipping label.' });
+      return;
+    }
+
+    try {
+      const generated = await generateShiprocketLabel([order.shiprocketShipmentId]);
+      order.labelUrl = generated.labelUrl;
+      order.timeline.push({
+        status: order.status,
+        timestamp: new Date().toISOString(),
+        note: 'Shiprocket shipping label generated.',
+      });
+
+      const saved = await persistAdminOrder(order, useSupabase);
+      if (!saved.ok) {
+        res.status(502).json({ error: saved.error || 'Label generated, but failed to save URL to database.' });
+        return;
+      }
+      res.json({ order, labelUrl: generated.labelUrl });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to generate shipping label right now.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:id/shiprocket/pickup', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (!order.shiprocketShipmentId) {
+      res.status(400).json({ error: 'Create a Shiprocket shipment before scheduling pickup.' });
+      return;
+    }
+
+    try {
+      const pickup = await scheduleShiprocketPickup([order.shiprocketShipmentId]);
+      order.pickupScheduledAt = pickup.pickupScheduledDate || new Date().toISOString();
+      order.shipmentStatus = 'PICKUP SCHEDULED';
+      order.timeline.push({
+        status: order.status,
+        timestamp: new Date().toISOString(),
+        note: `Courier pickup scheduled${pickup.pickupTokenNumber ? ` (Token ${pickup.pickupTokenNumber})` : ''}.`,
+      });
+
+      const saved = await persistAdminOrder(order, useSupabase);
+      if (!saved.ok) {
+        res.status(502).json({ error: saved.error || 'Pickup scheduled, but failed to save status to database.' });
+        return;
+      }
+      res.json({ order, pickup });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to schedule Shiprocket pickup right now.' });
+    }
+  });
+
+  app.get('/api/admin/orders/:id/shiprocket/track', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (!order.awbCode && !order.shiprocketShipmentId) {
+      res.status(400).json({ error: 'No Shiprocket shipment or AWB is linked to this order yet.' });
+      return;
+    }
+
+    try {
+      const tracking = order.awbCode
+        ? await trackShiprocketByAwb(order.awbCode)
+        : await trackShiprocketByShipmentId(order.shiprocketShipmentId!);
+
+      let changed = false;
+      if (tracking.currentStatus && tracking.currentStatus !== order.shipmentStatus) {
+        order.shipmentStatus = tracking.currentStatus;
+        changed = true;
+      }
+      if (tracking.awbCode && tracking.awbCode !== order.awbCode) {
+        order.awbCode = tracking.awbCode;
+        order.trackingNumber = tracking.awbCode;
+        changed = true;
+      }
+      if (tracking.courierName && tracking.courierName !== order.courierName) {
+        order.courierName = tracking.courierName;
+        changed = true;
+      }
+      if (tracking.trackingUrl && tracking.trackingUrl !== order.trackingUrl) {
+        order.trackingUrl = tracking.trackingUrl;
+        changed = true;
+      }
+      if (changed) {
+        await persistAdminOrder(order, useSupabase);
+      }
+
+      res.json({ order, tracking });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to fetch live Shiprocket tracking right now.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:id/shiprocket/cancel', requireAdmin, async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+    const order = await findAdminOrder(req.params.id, useSupabase);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (!order.shiprocketOrderId && !order.awbCode) {
+      res.status(400).json({ error: 'No Shiprocket shipment is linked to this order.' });
+      return;
+    }
+
+    const cancelled = await cancelShiprocketShipmentForOrder({ order });
+    if (!cancelled.ok) {
+      res.status(400).json({ error: cancelled.error || 'Could not cancel Shiprocket shipment.', order });
+      return;
+    }
+    res.json({ order, message: cancelled.message || 'Shiprocket shipment cancelled.' });
   });
 }

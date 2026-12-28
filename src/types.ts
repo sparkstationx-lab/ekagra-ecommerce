@@ -118,6 +118,16 @@ export interface Order {
   refundAmount?: number;
   refundStatus?: 'None' | 'Partial' | 'Full';
   stockDeducted?: boolean;
+  shiprocketOrderId?: string | null;
+  shiprocketShipmentId?: string | null;
+  awbCode?: string | null;
+  courierCompanyId?: string | null;
+  courierName?: string | null;
+  trackingUrl?: string | null;
+  labelUrl?: string | null;
+  pickupScheduledAt?: string | null;
+  shipmentStatus?: string | null;
+  shiprocketSyncedAt?: string | null;
   timeline: OrderTimelineEntry[];
   createdAt: string;
 }

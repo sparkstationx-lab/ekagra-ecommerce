@@ -6,6 +6,7 @@ import {
   buildEstimatedDelivery,
   calculateOrderTotalsFromProducts,
   deductStockForOrderOnce,
+  ensureShiprocketShipmentForOrder,
   recordOrUpdateTransactionAwaited,
   restoreStockForOrderOnce,
 } from './orderOps.ts';
@@ -17,6 +18,14 @@ import {
   verifyRazorpayPaymentSignature,
 } from './razorpay.ts';
 import { isProductionEnv, isVercelRuntime } from './runtime.ts';
+import {
+  checkCourierServiceability,
+  getShiprocketConfig,
+  isShiprocketConfigured,
+  ShiprocketError,
+  trackShiprocketByAwb,
+  trackShiprocketByShipmentId,
+} from './shiprocket.ts';
 import {
   findOrderByIdentifiers,
   getDb,
@@ -439,6 +448,13 @@ export function createApiApp(options: { includeWebhook?: boolean } = {}): expres
       persistDb(store);
     }
 
+    if (isCod) {
+      await ensureShiprocketShipmentForOrder({
+        order,
+        requireAutoCreateEnabled: true,
+      });
+    }
+
     res.status(201).json({ order });
   });
 
@@ -686,6 +702,11 @@ export function createApiApp(options: { includeWebhook?: boolean } = {}): expres
       persistDb(getDb());
     }
 
+    await ensureShiprocketShipmentForOrder({
+      order,
+      requireAutoCreateEnabled: true,
+    });
+
     res.json({ verified: true, order });
   });
 
@@ -739,6 +760,138 @@ export function createApiApp(options: { includeWebhook?: boolean } = {}): expres
     }
 
     res.json({ updated: true });
+  });
+
+  // =========================================================================
+  // SHIPPING SERVICEABILITY & SECURE GUEST ORDER TRACKING (SHIPROCKET)
+  // =========================================================================
+
+  app.get('/api/shipping/serviceability', async (req, res) => {
+    const pincode = String(req.query.pincode || '').replace(/\D/g, '');
+    if (!/^[1-9]\d{5}$/.test(pincode)) {
+      res.status(400).json({ error: 'Please enter a valid 6-digit PIN code.' });
+      return;
+    }
+
+    if (!isShiprocketConfigured()) {
+      res.json({
+        configured: false,
+        pickupPostcode: null,
+        deliveryPostcode: pincode,
+        serviceable: null,
+        recommendedCourierId: null,
+        couriers: [],
+      });
+      return;
+    }
+
+    const weightRaw = req.query.weight !== undefined ? Number(req.query.weight) : undefined;
+    const weightKg =
+      weightRaw !== undefined && Number.isFinite(weightRaw) && weightRaw > 0
+        ? Math.min(25, weightRaw)
+        : undefined;
+    const cod =
+      String(req.query.cod || '').toLowerCase() === 'true' ||
+      String(req.query.cod || '') === '1';
+
+    try {
+      const cfg = getShiprocketConfig();
+      const result = await checkCourierServiceability({
+        deliveryPostcode: pincode,
+        pickupPostcode: cfg.pickupPincode,
+        weightKg,
+        cod,
+      });
+      res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+      res.json({
+        configured: true,
+        ...result,
+      });
+    } catch (err) {
+      if (err instanceof ShiprocketError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Unable to check PIN code serviceability right now.' });
+    }
+  });
+
+  app.post('/api/orders/track', async (req, res) => {
+    const useSupabase = isSupabaseServerConfigured();
+    if (!useSupabase && isVercelRuntime()) {
+      res.status(503).json({ error: 'Supabase credentials are not configured on Vercel.' });
+      return;
+    }
+
+    const rawOrderNumber =
+      typeof req.body?.orderNumber === 'string' ? req.body.orderNumber.trim().toUpperCase() : '';
+    const cleanPhone = String(req.body?.phone || '').replace(/\D/g, '').slice(-10);
+
+    if (rawOrderNumber.length < 4 || rawOrderNumber.length > 40) {
+      res.status(400).json({ error: 'Please enter a valid Order ID (e.g. EKG-2027-1001).' });
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      res.status(400).json({ error: 'Please enter the 10-digit mobile number used for checkout.' });
+      return;
+    }
+
+    const order = useSupabase
+      ? (await findOrderInSupabase({ orderNumber: rawOrderNumber })).order
+      : getDb().orders.find((o) => o.orderNumber.toUpperCase() === rawOrderNumber) || null;
+
+    const orderPhone = order ? String(order.customerPhone || '').replace(/\D/g, '').slice(-10) : '';
+    if (!order || order.orderNumber.toUpperCase() !== rawOrderNumber || orderPhone !== cleanPhone) {
+      res.status(404).json({
+        error: 'We could not find an order matching that Order ID and mobile number.',
+      });
+      return;
+    }
+
+    let liveTracking: Awaited<ReturnType<typeof trackShiprocketByAwb>> | null = null;
+    if (isShiprocketConfigured() && (order.awbCode || order.shiprocketShipmentId)) {
+      try {
+        liveTracking = order.awbCode
+          ? await trackShiprocketByAwb(order.awbCode)
+          : await trackShiprocketByShipmentId(order.shiprocketShipmentId!);
+      } catch (err) {
+        console.error(
+          `[Shiprocket Track] Live lookup skipped for ${order.orderNumber}:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    // Strictly return non-PII tracking details (no full address, email, phone, or gateway signatures)
+    res.json({
+      tracking: {
+        orderNumber: order.orderNumber,
+        status: order.status,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
+        totalAmount: order.totalAmount,
+        estimatedDelivery: liveTracking?.etd || order.estimatedDelivery,
+        itemSummary: order.items.map((item) => ({
+          name: item.name,
+          quantity: item.quantity,
+          selectedSize: item.selectedSize,
+          selectedDesign: item.selectedDesign,
+        })),
+        shipment: {
+          awbCode: liveTracking?.awbCode || order.awbCode || order.trackingNumber || null,
+          courierName: liveTracking?.courierName || order.courierName || null,
+          shipmentStatus: liveTracking?.currentStatus || order.shipmentStatus || null,
+          trackingUrl: liveTracking?.trackingUrl || order.trackingUrl || null,
+          activities: liveTracking?.activities || [],
+        },
+        timeline: order.timeline.map((entry) => ({
+          status: entry.status,
+          timestamp: entry.timestamp,
+          note: entry.note,
+        })),
+        createdAt: order.createdAt,
+      },
+    });
   });
 
   // =========================================================================

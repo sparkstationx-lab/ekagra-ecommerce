@@ -72,6 +72,15 @@ export function Footer({ onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
+                  onClick={() => onNavigate('track')}
+                  className="hover:text-[#18181B] transition-colors"
+                >
+                  Track Order
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={() => onNavigate('admin')}
                   className="hover:text-[#1E3A8A] transition-colors text-[#71717A] text-xs"
                 >

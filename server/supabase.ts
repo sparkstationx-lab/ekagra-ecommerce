@@ -178,58 +178,26 @@ export async function syncOrderToSupabase(order: Order): Promise<{ ok: boolean; 
   const supa = getSupabaseAdmin();
   if (!supa) return { ok: false, error: 'Supabase service credentials not configured.' };
   try {
-    const storeState = (process.env.STORE_ORIGIN_STATE || 'Madhya Pradesh').trim().toLowerCase();
-    const shipState = (order.shippingAddress.state || '').trim().toLowerCase();
-    const isIntraState = shipState === storeState;
-    const taxableAmount = Math.max(0, order.subtotal - order.gstAmount);
-    const halfGst = Math.round(order.gstAmount / 2);
-
-    const baseOrderPayload = {
-      id: order.id,
-      order_number: order.orderNumber,
-      user_id: null,
-      customer_name: order.customerName,
-      customer_email: order.customerEmail || '',
-      customer_phone: order.customerPhone,
-      shipping_address: order.shippingAddress,
-      billing_address: order.billingAddress || order.shippingAddress,
-      customer_gstin: null,
-      subtotal: order.subtotal,
-      discount: order.discount || 0,
-      coupon_code: null,
-      shipping_zone_name: 'Pan-India',
-      shipping_method_name: order.shippingFee === 0 ? 'Free Standard Delivery' : 'Standard Delivery',
-      shipping_fee: order.shippingFee,
-      cod_fee: order.codFee || 0,
-      taxable_amount: taxableAmount,
-      gst_type: isIntraState ? 'CGST+SGST' : 'IGST',
-      gst_rate: 12,
-      cgst_amount: isIntraState ? halfGst : 0,
-      sgst_amount: isIntraState ? order.gstAmount - halfGst : 0,
-      igst_amount: isIntraState ? 0 : order.gstAmount,
-      gst_amount: order.gstAmount,
-      total_amount: order.totalAmount,
-      payment_method: order.paymentMethod,
-      payment_status: order.paymentStatus,
-      payment_reference: order.paymentReference,
-      gateway_order_id: order.gatewayOrderId || null,
-      gateway_payment_id: order.gatewayPaymentId || null,
-      status: order.status,
-      tracking_number: order.trackingNumber,
-      estimated_delivery: order.estimatedDelivery,
-      refund_amount: order.refundAmount ?? 0,
-      refund_status: order.refundStatus || 'None',
-      stock_deducted: Boolean(order.stockDeducted),
-      coupon_counted: false,
-      timeline: order.timeline,
-      email_confirmation_sent: false,
-      created_at: order.createdAt,
-    };
+    const baseOrderPayload = buildOrderDbPayload(order);
+    const shiprocketPayload = buildShiprocketOrderColumns(order);
 
     let { error: orderErr } = await supa.from('orders').upsert({
       ...baseOrderPayload,
       idempotency_key: order.idempotencyKey || null,
+      ...shiprocketPayload,
     });
+
+    // Safe compatibility fallback if 002_shiprocket_shipping.sql has not been run yet
+    if (orderErr && isMissingShiprocketColumnError(orderErr.message)) {
+      console.warn(
+        '[Supabase Sync] Shiprocket columns missing on public.orders; retrying without them. Run 002_shiprocket_shipping.sql to persist shipment fields.',
+      );
+      const retry = await supa.from('orders').upsert({
+        ...baseOrderPayload,
+        idempotency_key: order.idempotencyKey || null,
+      });
+      orderErr = retry.error;
+    }
 
     // Safe compatibility fallback if an older DB has not yet added idempotency_key
     if (orderErr && orderErr.message.toLowerCase().includes('idempotency_key')) {
@@ -446,6 +414,16 @@ export function mapOrderRow(row: Record<string, unknown>): Order {
     refundAmount: Number(row.refund_amount || 0),
     refundStatus: (row.refund_status as Order['refundStatus']) || 'None',
     stockDeducted: Boolean(row.stock_deducted ?? false),
+    shiprocketOrderId: row.shiprocket_order_id ? String(row.shiprocket_order_id) : null,
+    shiprocketShipmentId: row.shiprocket_shipment_id ? String(row.shiprocket_shipment_id) : null,
+    awbCode: row.awb_code ? String(row.awb_code) : null,
+    courierCompanyId: row.courier_company_id ? String(row.courier_company_id) : null,
+    courierName: row.courier_name ? String(row.courier_name) : null,
+    trackingUrl: row.tracking_url ? String(row.tracking_url) : null,
+    labelUrl: row.label_url ? String(row.label_url) : null,
+    pickupScheduledAt: row.pickup_scheduled_at ? String(row.pickup_scheduled_at) : null,
+    shipmentStatus: row.shipment_status ? String(row.shipment_status) : null,
+    shiprocketSyncedAt: row.shiprocket_synced_at ? String(row.shiprocket_synced_at) : null,
     timeline: Array.isArray(row.timeline) ? (row.timeline as Order['timeline']) : [],
     createdAt: String(row.created_at || new Date().toISOString()),
   };
@@ -519,6 +497,88 @@ function buildOrderDbPayload(order: Order) {
     email_confirmation_sent: false,
     created_at: order.createdAt,
   };
+}
+
+function buildShiprocketOrderColumns(order: Order) {
+  return {
+    shiprocket_order_id: order.shiprocketOrderId || null,
+    shiprocket_shipment_id: order.shiprocketShipmentId || null,
+    awb_code: order.awbCode || null,
+    courier_company_id: order.courierCompanyId || null,
+    courier_name: order.courierName || null,
+    tracking_url: order.trackingUrl || null,
+    label_url: order.labelUrl || null,
+    pickup_scheduled_at: order.pickupScheduledAt || null,
+    shipment_status: order.shipmentStatus || null,
+    shiprocket_synced_at: order.shiprocketSyncedAt || null,
+  };
+}
+
+function isMissingShiprocketColumnError(message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    lower.includes('shiprocket_') ||
+    lower.includes('awb_code') ||
+    lower.includes('courier_company_id') ||
+    lower.includes('courier_name') ||
+    lower.includes('tracking_url') ||
+    lower.includes('label_url') ||
+    lower.includes('pickup_scheduled_at') ||
+    lower.includes('shipment_status')
+  );
+}
+
+/**
+ * Atomically claims an order for Shiprocket shipment creation so concurrent
+ * Razorpay webhook + browser verify requests cannot create duplicate shipments.
+ * If 002_shiprocket_shipping.sql has not been applied yet, allows caller to proceed
+ * safely (best-effort) and warns in logs.
+ */
+export async function tryClaimOrderShiprocketSyncInSupabase(orderId: string): Promise<{
+  claimed: boolean;
+  alreadyClaimed?: boolean;
+  migrationMissing?: boolean;
+}> {
+  const supa = getSupabaseAdmin();
+  if (!supa) return { claimed: true };
+
+  const { data, error } = await supa
+    .from('orders')
+    .update({ shiprocket_synced_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .is('shiprocket_order_id', null)
+    .is('shiprocket_synced_at', null)
+    .select('id');
+
+  if (error) {
+    if (isMissingShiprocketColumnError(error.message)) {
+      console.warn(
+        '[Supabase] Shiprocket columns missing; run 002_shiprocket_shipping.sql for DB-level shipment deduplication.',
+      );
+      return { claimed: false, migrationMissing: true };
+    }
+    console.error('[Supabase] tryClaimOrderShiprocketSync failed:', error.message);
+    return { claimed: false };
+  }
+
+  if (Array.isArray(data) && data.length > 0) {
+    return { claimed: true };
+  }
+  return { claimed: false, alreadyClaimed: true };
+}
+
+export async function clearOrderShiprocketClaimInSupabase(orderId: string): Promise<void> {
+  const supa = getSupabaseAdmin();
+  if (!supa) return;
+  try {
+    await supa
+      .from('orders')
+      .update({ shiprocket_synced_at: null })
+      .eq('id', orderId)
+      .is('shiprocket_order_id', null);
+  } catch (err) {
+    console.error('[Supabase] clearOrderShiprocketClaim exception:', err instanceof Error ? err.message : err);
+  }
 }
 
 export async function fetchProductsFromSupabase(

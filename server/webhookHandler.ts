@@ -1,6 +1,7 @@
 import { getRazorpayCredentials, verifyRazorpayWebhookSignature } from './razorpay.ts';
 import {
   deductStockForOrderOnce,
+  ensureShiprocketShipmentForOrder,
   recordOrUpdateTransactionAwaited,
 } from './orderOps.ts';
 import { findOrderByIdentifiers, getDb, persistDb } from './store.ts';
@@ -192,6 +193,14 @@ export async function handleRazorpayWebhookRaw(params: {
           status: 'captured',
           method: String(paymentEntity?.method || 'Razorpay'),
         });
+
+        // Non-fatal, idempotent shipment creation only after verified payment capture
+        if (order.paymentStatus === 'Paid' && !order.shiprocketOrderId) {
+          await ensureShiprocketShipmentForOrder({
+            order,
+            requireAutoCreateEnabled: true,
+          });
+        }
       }
     } else if (eventType === 'payment.failed') {
       if (order && order.paymentStatus !== 'Paid') {

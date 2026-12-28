@@ -1,7 +1,7 @@
 import { ShoppingBag } from 'lucide-react';
 import { EkagraLogo } from './EkagraLogo';
 
-export type ActivePage = 'home' | 'products' | 'product' | 'checkout' | 'admin';
+export type ActivePage = 'home' | 'products' | 'product' | 'checkout' | 'track' | 'admin';
 
 interface HeaderProps {
   activePage: ActivePage;

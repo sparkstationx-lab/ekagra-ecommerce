@@ -1,8 +1,25 @@
 import { useMemo, useState } from 'react';
-import { Loader2, Search } from 'lucide-react';
+import { ExternalLink, Loader2, Search, Truck } from 'lucide-react';
 import type { Order, OrderStatus } from '../../types';
 import { apiRequest } from '../../lib/api';
 import { formatDateIN, formatINR } from '../../lib/format';
+
+interface CourierOption {
+  courierCompanyId: number;
+  courierName: string;
+  rate: number;
+  codCharges: number;
+  estimatedDeliveryDays: string;
+  etd: string;
+  rating: number;
+  isSurface: boolean;
+}
+
+interface LiveTrackingState {
+  currentStatus: string | null;
+  etd: string | null;
+  activities: { date: string; status: string; activity: string; location: string }[];
+}
 
 export interface AdminOrdersSummary {
   total: number;
@@ -41,6 +58,9 @@ export function AdminOrdersTab({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [trackingDrafts, setTrackingDrafts] = useState<Record<string, string>>({});
+  const [couriersByOrder, setCouriersByOrder] = useState<Record<string, CourierOption[]>>({});
+  const [selectedCourierByOrder, setSelectedCourierByOrder] = useState<Record<string, string>>({});
+  const [liveTrackByOrder, setLiveTrackByOrder] = useState<Record<string, LiveTrackingState>>({});
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const filtered = useMemo(() => {
@@ -104,6 +124,128 @@ export function AdminOrdersTab({
       setBusyId(null);
     }
   };
+
+  const runShiprocketAction = async (
+    order: Order,
+    action: () => Promise<string>,
+  ) => {
+    setBusyId(order.id);
+    setFeedback(null);
+    try {
+      const msg = await action();
+      setFeedback({ type: 'ok', text: msg });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Shiprocket request failed.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLoadCouriers = async (order: Order) => {
+    setBusyId(order.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{
+        couriers: CourierOption[];
+        recommendedCourierId: number | null;
+      }>(`/api/admin/orders/${order.id}/shiprocket/couriers`, { token });
+      setCouriersByOrder((prev) => ({ ...prev, [order.id]: res.couriers || [] }));
+      const defaultCourier = res.recommendedCourierId || res.couriers?.[0]?.courierCompanyId;
+      if (defaultCourier) {
+        setSelectedCourierByOrder((prev) => ({ ...prev, [order.id]: String(defaultCourier) }));
+      }
+      setFeedback({
+        type: 'ok',
+        text:
+          res.couriers?.length > 0
+            ? `Loaded ${res.couriers.length} available courier(s) for ${order.shippingAddress.pinCode}.`
+            : `No couriers returned for PIN ${order.shippingAddress.pinCode}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to load couriers.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateShipment = (order: Order) =>
+    runShiprocketAction(order, async () => {
+      const res = await apiRequest<{ duplicate?: boolean }>(
+        `/api/admin/orders/${order.id}/shiprocket/create`,
+        { method: 'POST', token },
+      );
+      return res.duplicate
+        ? `Shiprocket shipment already exists for ${order.orderNumber}.`
+        : `Shiprocket shipment created for ${order.orderNumber}.`;
+    });
+
+  const handleAssignAwb = (order: Order) =>
+    runShiprocketAction(order, async () => {
+      const courierId = selectedCourierByOrder[order.id] || undefined;
+      const res = await apiRequest<{ assigned: { awbCode: string; courierName: string | null } }>(
+        `/api/admin/orders/${order.id}/shiprocket/assign-awb`,
+        { method: 'POST', token, body: courierId ? { courierId } : {} },
+      );
+      return `AWB ${res.assigned.awbCode} assigned${res.assigned.courierName ? ` (${res.assigned.courierName})` : ''}.`;
+    });
+
+  const handleGenerateLabel = (order: Order) =>
+    runShiprocketAction(order, async () => {
+      await apiRequest(`/api/admin/orders/${order.id}/shiprocket/label`, {
+        method: 'POST',
+        token,
+      });
+      return `Shipping label generated for ${order.orderNumber}.`;
+    });
+
+  const handleSchedulePickup = (order: Order) =>
+    runShiprocketAction(order, async () => {
+      const res = await apiRequest<{ pickup?: { message?: string } }>(
+        `/api/admin/orders/${order.id}/shiprocket/pickup`,
+        { method: 'POST', token },
+      );
+      return res.pickup?.message || `Pickup scheduled for ${order.orderNumber}.`;
+    });
+
+  const handleTrackShipment = async (order: Order) => {
+    setBusyId(order.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ tracking: LiveTrackingState }>(
+        `/api/admin/orders/${order.id}/shiprocket/track`,
+        { token },
+      );
+      setLiveTrackByOrder((prev) => ({ ...prev, [order.id]: res.tracking }));
+      setFeedback({
+        type: 'ok',
+        text: `Live status for ${order.orderNumber}: ${res.tracking.currentStatus || 'Updated'}.`,
+      });
+      onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to track shipment.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelShipment = (order: Order) =>
+    runShiprocketAction(order, async () => {
+      const res = await apiRequest<{ message?: string }>(
+        `/api/admin/orders/${order.id}/shiprocket/cancel`,
+        { method: 'POST', token },
+      );
+      return res.message || `Shiprocket shipment cancelled for ${order.orderNumber}.`;
+    });
 
   return (
     <div className="space-y-6">
@@ -318,6 +460,176 @@ export function AdminOrdersTab({
 
                   {isBusy && <Loader2 className="w-4 h-4 animate-spin text-[#71717A]" />}
                 </div>
+
+                {/* Shiprocket Shipping & Fulfillment */}
+                {(() => {
+                  const canCreateShipment =
+                    !order.shiprocketOrderId &&
+                    order.status !== 'Cancelled' &&
+                    order.status !== 'Refunded' &&
+                    (order.paymentMethod === 'Cash on Delivery' || order.paymentStatus === 'Paid');
+                  const isCancelledShipment =
+                    order.shipmentStatus?.toUpperCase() === 'CANCELLED';
+                  const courierOptions = couriersByOrder[order.id] || [];
+                  const liveTrack = liveTrackByOrder[order.id];
+
+                  return (
+                    <div className="pt-3 border-t border-[#F4F4F5] space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
+                          <Truck className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                          <span>Shiprocket</span>
+                          {order.shipmentStatus && (
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-[#1E3A8A] font-medium text-[11px]">
+                              {order.shipmentStatus}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#52525B]">
+                          {order.shiprocketOrderId && <span>Order #{order.shiprocketOrderId}</span>}
+                          {order.shiprocketShipmentId && <span>Shipment #{order.shiprocketShipmentId}</span>}
+                          {order.awbCode && <span>AWB: {order.awbCode}</span>}
+                          {order.courierName && <span className="font-sans">{order.courierName}</span>}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canCreateShipment && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleCreateShipment(order)}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#1E3A8A] hover:bg-[#1E40AF] rounded-md disabled:opacity-50"
+                          >
+                            Create Shipment
+                          </button>
+                        )}
+
+                        {order.shiprocketShipmentId && !order.awbCode && !isCancelledShipment && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleLoadCouriers(order)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#18181B] bg-[#F4F4F5] hover:bg-[#E4E4E7] rounded-md disabled:opacity-50"
+                            >
+                              Check Couriers
+                            </button>
+                            {courierOptions.length > 0 && (
+                              <select
+                                value={selectedCourierByOrder[order.id] || ''}
+                                onChange={(e) =>
+                                  setSelectedCourierByOrder((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value,
+                                  }))
+                                }
+                                className="px-2 py-1.5 text-xs border border-[#D4D4D8] rounded-md bg-white max-w-[240px]"
+                              >
+                                {courierOptions.map((c) => (
+                                  <option key={c.courierCompanyId} value={c.courierCompanyId}>
+                                    {c.courierName} · ₹{c.rate}
+                                    {c.estimatedDeliveryDays ? ` (${c.estimatedDeliveryDays}d)` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleAssignAwb(order)}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#1E3A8A] rounded-md disabled:opacity-50"
+                            >
+                              Assign AWB
+                            </button>
+                          </>
+                        )}
+
+                        {order.shiprocketShipmentId && order.awbCode && !isCancelledShipment && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleGenerateLabel(order)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#18181B] bg-[#F4F4F5] hover:bg-[#E4E4E7] rounded-md disabled:opacity-50"
+                            >
+                              {order.labelUrl ? 'Refresh Label' : 'Generate Label'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSchedulePickup(order)}
+                              className="px-3 py-1.5 text-xs font-semibold text-[#18181B] bg-[#F4F4F5] hover:bg-[#E4E4E7] rounded-md disabled:opacity-50"
+                            >
+                              Schedule Pickup
+                            </button>
+                          </>
+                        )}
+
+                        {(order.awbCode || order.shiprocketShipmentId) && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleTrackShipment(order)}
+                            className="px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md disabled:opacity-50"
+                          >
+                            Live Track
+                          </button>
+                        )}
+
+                        {(order.shiprocketOrderId || order.awbCode) && !isCancelledShipment && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleCancelShipment(order)}
+                            className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-md disabled:opacity-50"
+                          >
+                            Cancel Shipment
+                          </button>
+                        )}
+
+                        {order.labelUrl && (
+                          <a
+                            href={order.labelUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E3A8A] hover:underline"
+                          >
+                            <span>Label PDF</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+
+                        {order.trackingUrl && (
+                          <a
+                            href={order.trackingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E3A8A] hover:underline"
+                          >
+                            <span>Track Link</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+
+                      {liveTrack && (
+                        <div className="p-2.5 rounded-md bg-[#FAFAF9] border border-[#E4E4E7] text-[11px] space-y-1">
+                          <div className="font-semibold text-[#18181B]">
+                            Latest: {liveTrack.currentStatus || 'Pending scans'}
+                            {liveTrack.etd ? ` · ETD ${liveTrack.etd}` : ''}
+                          </div>
+                          {liveTrack.activities.slice(0, 3).map((act, i) => (
+                            <div key={`${act.date}-${i}`} className="text-[#52525B]">
+                              {act.date} — {act.activity || act.status}
+                              {act.location ? ` (${act.location})` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}

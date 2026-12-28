@@ -9,13 +9,23 @@ import {
 } from './store.ts';
 import {
   adjustProductStockInSupabase,
+  clearOrderShiprocketClaimInSupabase,
   findTransactionInSupabase,
   isSupabaseServerConfigured,
   setOrderStockDeductedInSupabase,
+  syncOrderToSupabase,
   syncTransactionToSupabase,
+  tryClaimOrderShiprocketSyncInSupabase,
   tryClaimOrderStockDeductionInSupabase,
   tryClaimOrderStockRestoreInSupabase,
 } from './supabase.ts';
+import {
+  cancelShiprocketAwbs,
+  cancelShiprocketOrder,
+  createShiprocketOrder,
+  getShiprocketConfig,
+  ShiprocketError,
+} from './shiprocket.ts';
 
 export function buildEstimatedDelivery(daysMin = 5, daysMax = 10): string {
   const start = new Date();
@@ -327,4 +337,152 @@ export async function recordOrUpdateTransactionAwaited(params: {
   }
 
   return tx;
+}
+
+/**
+ * Idempotently creates a Shiprocket order & shipment for an eligible order:
+ * - Prepaid Razorpay orders: only when paymentStatus === 'Paid'
+ * - COD orders: only when status === 'Confirmed'
+ * - Never creates duplicates across webhook + browser verify race conditions
+ * - Never throws on Shiprocket outage so checkout/payment confirmations stay reliable
+ */
+export async function ensureShiprocketShipmentForOrder(params: {
+  order: Order;
+  requireAutoCreateEnabled?: boolean;
+}): Promise<{
+  ok: boolean;
+  skipped?: boolean;
+  duplicate?: boolean;
+  error?: string;
+  order: Order;
+}> {
+  const { order, requireAutoCreateEnabled = false } = params;
+  const cfg = getShiprocketConfig();
+  if (!cfg.configured) {
+    return { ok: false, skipped: true, error: 'Shiprocket credentials are not configured.', order };
+  }
+  if (requireAutoCreateEnabled && !cfg.autoCreate) {
+    return { ok: false, skipped: true, error: 'Shiprocket auto-creation is disabled.', order };
+  }
+  if (order.status === 'Cancelled' || order.status === 'Refunded') {
+    return { ok: false, skipped: true, error: 'Cancelled or refunded orders cannot be shipped.', order };
+  }
+  if (order.paymentMethod === 'Razorpay' && order.paymentStatus !== 'Paid') {
+    return { ok: false, skipped: true, error: 'Prepaid orders can only be shipped after verified payment.', order };
+  }
+  if (order.paymentMethod === 'Cash on Delivery' && order.status === 'Pending Payment') {
+    return { ok: false, skipped: true, error: 'COD order must be confirmed before creating shipment.', order };
+  }
+  if (order.shiprocketOrderId && order.shiprocketShipmentId) {
+    return { ok: true, duplicate: true, order };
+  }
+
+  const useSupabase = isSupabaseServerConfigured();
+  let claimedInDb = false;
+
+  if (useSupabase) {
+    const claim = await tryClaimOrderShiprocketSyncInSupabase(order.id);
+    if (claim.migrationMissing) {
+      return {
+        ok: false,
+        error: 'Run 002_shiprocket_shipping.sql in Supabase SQL Editor before creating Shiprocket shipments.',
+        order,
+      };
+    }
+    if (!claim.claimed) {
+      return { ok: true, duplicate: true, order };
+    }
+    claimedInDb = true;
+  }
+
+  try {
+    const created = await createShiprocketOrder(order);
+    order.shiprocketOrderId = created.shiprocketOrderId;
+    order.shiprocketShipmentId = created.shiprocketShipmentId;
+    order.shipmentStatus = created.status || 'NEW';
+    if (created.awbCode) {
+      order.awbCode = created.awbCode;
+      order.trackingNumber = created.awbCode;
+      order.trackingUrl = `https://shiprocket.co/tracking/${encodeURIComponent(created.awbCode)}`;
+    }
+    if (created.courierCompanyId) order.courierCompanyId = created.courierCompanyId;
+    if (created.courierName) order.courierName = created.courierName;
+    order.shiprocketSyncedAt = new Date().toISOString();
+    order.timeline.push({
+      status: order.status,
+      timestamp: order.shiprocketSyncedAt,
+      note: `Shiprocket shipment created (Order #${created.shiprocketOrderId}, Shipment #${created.shiprocketShipmentId}).`,
+    });
+
+    if (useSupabase) {
+      await syncOrderToSupabase(order);
+    } else {
+      persistDb(getDb());
+    }
+
+    return { ok: true, order };
+  } catch (err) {
+    if (claimedInDb) {
+      await clearOrderShiprocketClaimInSupabase(order.id);
+    }
+    const msg =
+      err instanceof ShiprocketError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : 'Failed to create Shiprocket shipment.';
+    console.error(`[Shiprocket] Failed to create shipment for ${order.orderNumber}:`, msg);
+    return { ok: false, error: msg, order };
+  }
+}
+
+export async function cancelShiprocketShipmentForOrder(params: {
+  order: Order;
+}): Promise<{ ok: boolean; skipped?: boolean; message?: string; error?: string }> {
+  const { order } = params;
+  if (!order.shiprocketOrderId && !order.awbCode) {
+    return { ok: true, skipped: true };
+  }
+  if (!getShiprocketConfig().configured) {
+    return { ok: false, skipped: true, error: 'Shiprocket credentials are not configured.' };
+  }
+  if (order.shipmentStatus?.toUpperCase() === 'CANCELLED') {
+    return { ok: true, skipped: true, message: 'Shipment already cancelled in Shiprocket.' };
+  }
+
+  try {
+    let message = 'Shipment cancelled in Shiprocket.';
+    if (order.awbCode) {
+      const res = await cancelShiprocketAwbs([order.awbCode]);
+      if (res.notCancelled.includes(order.awbCode)) {
+        throw new ShiprocketError(res.message || 'Shipment could not be cancelled (it may already be picked up).', 400);
+      }
+      message = res.message;
+    } else if (order.shiprocketOrderId) {
+      const res = await cancelShiprocketOrder([order.shiprocketOrderId]);
+      message = res.message;
+    }
+
+    order.shipmentStatus = 'CANCELLED';
+    order.timeline.push({
+      status: order.status,
+      timestamp: new Date().toISOString(),
+      note: `Shiprocket shipment cancelled (${order.awbCode || order.shiprocketOrderId}).`,
+    });
+
+    if (isSupabaseServerConfigured()) {
+      await syncOrderToSupabase(order);
+    } else {
+      persistDb(getDb());
+    }
+    return { ok: true, message };
+  } catch (err) {
+    const msg =
+      err instanceof ShiprocketError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : 'Unable to cancel Shiprocket shipment.';
+    return { ok: false, error: msg };
+  }
 }

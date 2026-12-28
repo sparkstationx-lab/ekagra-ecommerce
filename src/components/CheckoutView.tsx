@@ -25,6 +25,7 @@ interface CheckoutViewProps {
   onRemoveItem: (itemId: string) => void;
   onOrderComplete: () => void;
   onContinueShopping: () => void;
+  onTrackOrder?: (orderNumber: string, phone: string) => void;
 }
 
 interface PaymentConfigResponse {
@@ -46,6 +47,7 @@ export function CheckoutView({
   onRemoveItem,
   onOrderComplete,
   onContinueShopping,
+  onTrackOrder,
 }: CheckoutViewProps) {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -57,6 +59,12 @@ export function CheckoutView({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Razorpay');
 
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfigResponse | null>(null);
+  const [serviceability, setServiceability] = useState<{
+    checking: boolean;
+    pin: string;
+    serviceable: boolean | null;
+    etd: string | null;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
@@ -90,6 +98,47 @@ export function CheckoutView({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const cleanPin = pinCode.replace(/\D/g, '');
+    if (!/^[1-9]\d{5}$/.test(cleanPin)) {
+      setServiceability(null);
+      return;
+    }
+    let active = true;
+    const isCod = paymentMethod === 'Cash on Delivery';
+    setServiceability({ checking: true, pin: cleanPin, serviceable: null, etd: null });
+    const timer = window.setTimeout(() => {
+      apiRequest<{
+        configured: boolean;
+        serviceable: boolean | null;
+        couriers?: { etd?: string; estimatedDeliveryDays?: string }[];
+      }>(`/api/shipping/serviceability?pincode=${encodeURIComponent(cleanPin)}&cod=${isCod ? '1' : '0'}`)
+        .then((res) => {
+          if (!active) return;
+          if (!res.configured) {
+            setServiceability(null);
+            return;
+          }
+          const first = res.couriers?.[0];
+          const etd = first?.etd || (first?.estimatedDeliveryDays ? `${first.estimatedDeliveryDays} days` : null);
+          setServiceability({
+            checking: false,
+            pin: cleanPin,
+            serviceable: res.serviceable,
+            etd,
+          });
+        })
+        .catch(() => {
+          if (active) setServiceability(null);
+        });
+    }, 350);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pinCode, paymentMethod]);
 
   const { subtotal, shippingFee, totalAmount } = calculateSimpleTotals(items);
 
@@ -351,6 +400,15 @@ export function CheckoutView({
           </div>
 
           <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
+            {onTrackOrder && (
+              <button
+                type="button"
+                onClick={() => onTrackOrder(confirmedOrder.orderNumber, confirmedOrder.customerPhone)}
+                className="px-6 py-3 text-sm font-semibold text-[#18181B] bg-white border border-[#D4D4D8] hover:border-[#1E3A8A] hover:text-[#1E3A8A] rounded-md transition-colors"
+              >
+                Track Order
+              </button>
+            )}
             <button
               type="button"
               onClick={onContinueShopping}
@@ -536,6 +594,23 @@ export function CheckoutView({
                   placeholder="6-digit PIN"
                   className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D4D4D8] rounded-md focus:outline-none focus:border-[#1E3A8A]"
                 />
+                {serviceability && serviceability.pin === pinCode && (
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      serviceability.checking
+                        ? 'text-[#71717A]'
+                        : serviceability.serviceable
+                          ? 'text-emerald-700'
+                          : 'text-amber-700'
+                    }`}
+                  >
+                    {serviceability.checking
+                      ? 'Checking delivery availability...'
+                      : serviceability.serviceable
+                        ? `Delivery available${serviceability.etd ? ` · Est. ${serviceability.etd}` : ''}`
+                        : 'Limited courier coverage for this PIN — our team will confirm after ordering.'}
+                  </p>
+                )}
               </div>
             </div>
           </div>

@@ -9,6 +9,7 @@ import { HomeView } from './components/HomeView';
 import { ProductsView } from './components/ProductsView';
 import { ProductDetailView } from './components/ProductDetailView';
 import { CheckoutView } from './components/CheckoutView';
+import { TrackOrderView } from './components/TrackOrderView';
 import { CartDrawer } from './components/CartDrawer';
 import { AdminPanel } from './components/AdminPanel';
 import { ThemeBackground } from './components/ThemeBackground';
@@ -29,15 +30,22 @@ function loadSavedCart(): CartItem[] {
 }
 
 export function App() {
-  const [activePage, setActivePage] = useState<ActivePage>(() =>
-    typeof window !== 'undefined' && window.location.pathname === '/admin' ? 'admin' : 'home',
-  );
+  const [activePage, setActivePage] = useState<ActivePage>(() => {
+    if (typeof window === 'undefined') return 'home';
+    if (window.location.pathname === '/admin') return 'admin';
+    if (window.location.pathname === '/track') return 'track';
+    return 'home';
+  });
   const [products, setProducts] = useState<Product[]>(FRONTEND_PRODUCTS);
   const [selectedProductSlug, setSelectedProductSlug] = useState<string>(
     FRONTEND_PRODUCTS[0]?.slug || '',
   );
   const [cart, setCart] = useState<CartItem[]>(loadSavedCart);
   const [cartOpen, setCartOpen] = useState(false);
+  const [trackPrefill, setTrackPrefill] = useState<{ orderNumber: string; phone: string }>({
+    orderNumber: '',
+    phone: '',
+  });
 
   const fetchProducts = useCallback(async () => {
     try {
@@ -75,6 +83,8 @@ export function App() {
       );
     } else if (activePage === 'checkout') {
       updateSeoForPage('Checkout — Ekagra', 'Simple guest checkout with Razorpay or Cash on Delivery.');
+    } else if (activePage === 'track') {
+      updateSeoForPage('Track Order — Ekagra', 'Check live shipping and delivery status for your Ekagra calendar order.');
     } else if (activePage === 'admin') {
       updateSeoForPage('Admin Orders — Ekagra', 'Ekagra order and stock management.');
     } else {
@@ -88,7 +98,7 @@ export function App() {
   const navigate = (page: ActivePage) => {
     setActivePage(page);
     if (typeof window !== 'undefined') {
-      const targetPath = page === 'admin' ? '/admin' : '/';
+      const targetPath = page === 'admin' ? '/admin' : page === 'track' ? '/track' : '/';
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
@@ -225,6 +235,19 @@ export function App() {
                 setCart([]);
                 void fetchProducts();
               }}
+              onContinueShopping={() => navigate('products')}
+              onTrackOrder={(orderNumber, phone) => {
+                setTrackPrefill({ orderNumber, phone });
+                navigate('track');
+              }}
+            />
+          )}
+
+          {activePage === 'track' && (
+            <TrackOrderView
+              key={`${trackPrefill.orderNumber}-${trackPrefill.phone}`}
+              initialOrderNumber={trackPrefill.orderNumber}
+              initialPhone={trackPrefill.phone}
               onContinueShopping={() => navigate('products')}
             />
           )}
