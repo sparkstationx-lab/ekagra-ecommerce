@@ -248,7 +248,7 @@ export function ProductDetailView({
           <div className="pt-4 border-t border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#52525B]">
             <div className="flex items-start gap-2.5">
               <Truck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
-              <span>Free delivery on orders ₹499 and above (₹49 flat below).</span>
+              <span>Free standard delivery on all orders across India.</span>
             </div>
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />

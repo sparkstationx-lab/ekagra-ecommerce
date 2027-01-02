@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import type { Order, PaymentTransaction, Product } from '../src/types.ts';
-import { FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from './seed.ts';
 import {
   findTransactionByIdentifiers,
   getDb,
@@ -81,7 +80,7 @@ export function calculateOrderTotalsFromProducts(
     subtotal += product.price * qty;
   }
 
-  const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+  const shippingFee = 0;
   const codFee = 0;
   const gstAmount = Math.round(subtotal - subtotal / 1.12);
   const totalAmount = subtotal + shippingFee + codFee;

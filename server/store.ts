@@ -8,11 +8,7 @@ import type {
   PaymentTransaction,
   Product,
 } from '../src/types.ts';
-import {
-  FREE_SHIPPING_THRESHOLD,
-  INITIAL_PRODUCTS,
-  STANDARD_SHIPPING_FEE,
-} from './seed.ts';
+import { INITIAL_PRODUCTS } from './seed.ts';
 import { isVercelRuntime } from './runtime.ts';
 
 export interface WebhookEventRecord {
@@ -249,7 +245,7 @@ export function calculateSimpleOrderTotals(
     subtotal += product.price * qty;
   }
 
-  const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+  const shippingFee = 0;
   const codFee = 0;
   // GST (12%) is included in listed product prices
   const gstAmount = Math.round(subtotal - subtotal / 1.12);

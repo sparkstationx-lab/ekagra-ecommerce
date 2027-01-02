@@ -538,18 +538,23 @@ function normalizeTrackingResponse(data: any, fallbackAwb?: string | null): Ship
         ? `https://shiprocket.co/tracking/${encodeURIComponent(awbCode)}`
         : null;
 
+  const rawStatusId =
+    tracking.shipment_status !== undefined && Number.isFinite(Number(tracking.shipment_status))
+      ? Number(tracking.shipment_status)
+      : null;
+  const hasActiveTrack = Number(tracking.track_status ?? 1) !== 0 && rawStatusId !== 0;
+  const cleanPrimaryStatus =
+    typeof primaryTrack.current_status === 'string' ? primaryTrack.current_status.trim() : '';
+
   return {
     awbCode,
     courierName: primaryTrack.courier_name ? String(primaryTrack.courier_name) : null,
-    currentStatus: primaryTrack.current_status
-      ? String(primaryTrack.current_status)
-      : tracking.shipment_status !== undefined
-        ? String(tracking.shipment_status)
+    currentStatus: cleanPrimaryStatus
+      ? cleanPrimaryStatus
+      : hasActiveTrack && rawStatusId !== null
+        ? String(rawStatusId)
         : null,
-    shipmentStatusId:
-      tracking.shipment_status !== undefined && Number.isFinite(Number(tracking.shipment_status))
-        ? Number(tracking.shipment_status)
-        : null,
+    shipmentStatusId: rawStatusId && rawStatusId > 0 ? rawStatusId : null,
     trackingUrl,
     etd: tracking.etd ? String(tracking.etd) : primaryTrack.edd ? String(primaryTrack.edd) : null,
     activities: rawActivities.map((a: Record<string, any>) => ({

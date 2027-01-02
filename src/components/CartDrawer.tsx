@@ -1,10 +1,7 @@
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import type { CartItem } from '../types';
 import { formatINR } from '../lib/format';
-import {
-  calculateSimpleTotals,
-  FREE_SHIPPING_THRESHOLD,
-} from '../lib/frontendStore';
+import { calculateSimpleTotals } from '../lib/frontendStore';
 import { CalendarVisual } from './CalendarVisual';
 import { EkagraLogo } from './EkagraLogo';
 
@@ -31,7 +28,6 @@ export function CartDrawer({
 
   const { subtotal, shippingFee, totalAmount } = calculateSimpleTotals(items);
   const totalQty = items.reduce((acc, i) => acc + i.quantity, 0);
-  const freeShippingRemaining = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
 
   return (
     <div
@@ -65,27 +61,9 @@ export function CartDrawer({
         {/* Free Shipping Indicator */}
         {items.length > 0 && (
           <div className="px-6 py-3 bg-[#FAFAF9] border-b border-[#E4E4E7] text-xs">
-            {freeShippingRemaining === 0 ? (
-              <p className="text-emerald-700 font-medium">
-                You have unlocked Free Standard Delivery.
-              </p>
-            ) : (
-              <div>
-                <p className="text-[#52525B]">
-                  Add{' '}
-                  <span className="font-mono font-semibold text-[#18181B]">
-                    {formatINR(freeShippingRemaining)}
-                  </span>{' '}
-                  more for Free Delivery.
-                </p>
-                <div className="mt-2 h-1.5 w-full bg-[#E4E4E7] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#1E3A8A] transition-all"
-                    style={{ width: `${Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            <p className="text-emerald-700 font-medium">
+              Free Standard Delivery on all orders.
+            </p>
           </div>
         )}
 

@@ -1,7 +1,7 @@
 import type { Product } from '../src/types.ts';
 
-export const STANDARD_SHIPPING_FEE = 49;
-export const FREE_SHIPPING_THRESHOLD = 499;
+export const STANDARD_SHIPPING_FEE = 0;
+export const FREE_SHIPPING_THRESHOLD = 0;
 
 export const INITIAL_PRODUCTS: Product[] = [
   {

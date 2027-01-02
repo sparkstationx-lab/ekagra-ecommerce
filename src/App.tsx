@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { CartItem, Product } from './types';
 import { apiRequest } from './lib/api';
 import { updateSeoForPage } from './lib/format';
-import { FRONTEND_PRODUCTS } from './lib/frontendStore';
+import { FRONTEND_PRODUCTS, syncCartPricesWithProducts } from './lib/frontendStore';
 import { Header, type ActivePage } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomeView } from './components/HomeView';
@@ -23,7 +23,7 @@ function loadSavedCart(): CartItem[] {
     const raw = localStorage.getItem(CART_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? syncCartPricesWithProducts(parsed, FRONTEND_PRODUCTS) : [];
   } catch {
     return [];
   }
@@ -52,6 +52,7 @@ export function App() {
       const res = await apiRequest<{ products: Product[] }>('/api/products');
       if (Array.isArray(res.products) && res.products.length > 0) {
         setProducts(res.products);
+        setCart((prev) => syncCartPricesWithProducts(prev, res.products));
       }
     } catch {
       // Keep bundled product display if API is briefly unreachable; checkout still requires live server
